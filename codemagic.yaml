@@ -1,0 +1,24 @@
+workflows:
+  ipa:
+    name: Build IPA
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      groups:
+        - spotify
+    scripts:
+      - name: Build unsigned IPA
+        script: |
+          f=DriveVerse/Resources/Secrets.plist
+          cp DriveVerse/Resources/Secrets.example.plist "$f"
+          if [ -n "$SPOTIFY_CLIENT_ID" ]; then
+            plutil -replace SpotifyClientID -string "$SPOTIFY_CLIENT_ID" "$f"
+          fi
+          xcodebuild build -project DriveVerse.xcodeproj -scheme DriveVerse \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/DriveVerse.app Payload/
+          zip -qry DriveVerse.ipa Payload
+    artifacts:
+      - DriveVerse.ipa
