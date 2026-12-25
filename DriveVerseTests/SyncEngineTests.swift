@@ -158,3 +158,59 @@ private func state(
         #expect(engine.positionSubject.value == nil)
     }
 }
+
+@Suite struct SyncEngineKaraokeTests {
+    @Test func realWordTimingsDriveActiveWord() {
+        var fakeNow = t0
+        let engine = SyncEngine(now: { fakeNow })
+        engine.setLyrics(LRCParser.parse("[00:10.00]<00:10.00>Hello <00:11.00>world"))
+        engine.apply(state(positionMs: 10_000, capturedAt: t0))
+
+        let first = engine.positionSubject.value
+        #expect(first?.words == ["Hello ", "world"])
+        #expect(first?.activeWordIndex == 0)
+
+        fakeNow = t0.addingTimeInterval(1.2)
+        engine.tick()
+        #expect(engine.positionSubject.value?.activeWordIndex == 1)
+    }
+
+    @Test func plainLRCEstimatesWordsByCharacterCount() {
+        var fakeNow = t0
+        let engine = SyncEngine(now: { fakeNow })
+        engine.setLyrics([LRCLine(timeMs: 10_000, text: "Hello world")])
+        engine.apply(state(positionMs: 10_000, durationMs: 20_000, capturedAt: t0))
+
+        fakeNow = t0.addingTimeInterval(2) // 12 s: 20 % of the 10–20 s line
+        engine.tick()
+        var pos = engine.positionSubject.value
+        #expect(pos?.words == ["Hello ", "world"])
+        #expect(pos?.activeWordIndex == 0)
+
+        fakeNow = t0.addingTimeInterval(4) // 14 s: 40 %, still in "Hello" (5 / 5 visible chars)
+        engine.tick()
+        pos = engine.positionSubject.value
+        #expect(pos?.activeWordIndex == 0)
+
+        fakeNow = t0.addingTimeInterval(5) // 15 s: 50 %, reaches "world"
+        engine.tick()
+        pos = engine.positionSubject.value
+        #expect(pos?.activeWordIndex == 1)
+    }
+
+    @Test func lyricOffsetDelaysHighlight() {
+        var fakeNow = t0
+        let engine = SyncEngine(now: { fakeNow })
+        engine.setLyrics([LRCLine(timeMs: 10_000, text: "line")])
+        engine.lyricOffsetMs = 1_500
+        engine.apply(state(positionMs: 10_000, capturedAt: t0))
+
+        #expect(engine.positionSubject.value?.positionMs == 8_500)
+        #expect(engine.positionSubject.value?.lineIndex == nil)
+
+        fakeNow = t0.addingTimeInterval(1.5) // raw 11.5 s − 1.5 s offset = 10 s
+        engine.tick()
+        #expect(engine.positionSubject.value?.lineIndex == 0)
+        #expect(engine.positionSubject.value?.positionMs == 10_000)
+    }
+}

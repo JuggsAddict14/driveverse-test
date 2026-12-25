@@ -66,4 +66,22 @@ import Testing
         #expect(first)
         #expect(afterReset)
     }
+
+    @Test func wordChangeTriggersUpdate() {
+        var policy = LiveActivityUpdatePolicy()
+        let first = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: 0, isPlaying: true)
+        let advanced = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: 1, isPlaying: true)
+        let repeated = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: 1, isPlaying: true)
+        #expect(first)
+        #expect(advanced)
+        #expect(!repeated)
+    }
+
+    @Test func wordByWordOffIgnoresWordChanges() {
+        var policy = LiveActivityUpdatePolicy()
+        let first = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: nil, isPlaying: true)
+        let repeated = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: nil, isPlaying: true)
+        #expect(first)
+        #expect(!repeated)
+    }
 }

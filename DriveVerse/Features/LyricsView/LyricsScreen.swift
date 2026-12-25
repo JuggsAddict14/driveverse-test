@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
@@ -8,6 +9,8 @@ import UIKit
 /// cannot seek, so there is no tap-to-scrub.
 struct LyricsScreen: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showImporter = false
+    @State private var importError: String?
 
     var body: some View {
         ZStack {
@@ -23,6 +26,14 @@ struct LyricsScreen: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer()
+                        if model.usingImportedLyrics {
+                            Text("Imported")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                                .accessibilityLabel("Using imported lyrics")
+                        }
                         SourceBadge(source: state.source)
                     }
                     .padding(.horizontal)
@@ -36,19 +47,28 @@ struct LyricsScreen: View {
                     case .loading:
                         ProgressView("Finding lyrics…")
                     case .synced(let lines):
-                        SyncedLyricsView(lines: lines, currentIndex: model.position?.lineIndex)
+                        SyncedLyricsView(
+                            lines: lines,
+                            currentIndex: model.position?.lineIndex,
+                            words: model.wordByWord ? (model.position?.words ?? []) : [],
+                            activeWordIndex: model.wordByWord ? model.position?.activeWordIndex : nil
+                        )
                     case .plain(let text):
                         PlainLyricsView(text: text)
                     case .instrumental:
                         placeholder(symbol: "pianokeys", title: "Instrumental",
                                     detail: "Sit back and enjoy.")
                     case .notFound:
-                        placeholder(symbol: "text.magnifyingglass", title: "No lyrics found",
-                                    detail: "LRCLIB has nothing for this track.")
+                        VStack(spacing: 12) {
+                            placeholder(symbol: "text.magnifyingglass", title: "No lyrics found",
+                                        detail: "LRCLIB has nothing for this track. You can import an .lrc or .ttml file from the ••• menu.")
+                            Button("Import Lyrics File…") { showImporter = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     case .failed:
                         VStack(spacing: 12) {
                             placeholder(symbol: "wifi.exclamationmark", title: "Couldn't load lyrics",
-                                        detail: "Check your connection.")
+                                        detail: "Check your connection, or import a local file.")
                             Button("Try Again") { model.retryLyrics() }
                                 .buttonStyle(.borderedProminent)
                         }
@@ -61,6 +81,51 @@ struct LyricsScreen: View {
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
 #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("Import lyrics file…", systemImage: "doc.badge.plus")
+                    }
+                    if model.usingImportedLyrics {
+                        Button(role: .destructive) {
+                            model.removeImportedLyrics()
+                        } label: {
+                            Label("Remove imported lyrics", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Lyrics options")
+            }
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: importTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                importError = model.importLyrics(from: url)
+            case .failure:
+                importError = "Couldn't open that file."
+            }
+        }
+        .alert(
+            "Couldn't import lyrics",
+            isPresented: Binding(
+                get: { importError != nil },
+                set: { if !$0 { importError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importError ?? "")
+        }
         // The passenger view is read for minutes at a stretch.
         .onAppear {
 #if os(iOS)
@@ -74,6 +139,15 @@ struct LyricsScreen: View {
         }
     }
 
+    /// .lrc and .ttml are dynamic types on most devices; .xml and .plainText
+    /// keep the picker useful even if the system doesn't know those extensions.
+    private var importTypes: [UTType] {
+        var types: [UTType] = [.plainText, .xml]
+        if let lrc = UTType(filenameExtension: "lrc") { types.append(lrc) }
+        if let ttml = UTType(filenameExtension: "ttml") { types.append(ttml) }
+        return types
+    }
+
     private func placeholder(symbol: String, title: String, detail: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
@@ -83,6 +157,7 @@ struct LyricsScreen: View {
             Text(detail)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding()
     }
@@ -91,6 +166,8 @@ struct LyricsScreen: View {
 struct SyncedLyricsView: View {
     let lines: [LRCLine]
     let currentIndex: Int?
+    let words: [String]
+    let activeWordIndex: Int?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -99,12 +176,7 @@ struct SyncedLyricsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                        Text(line.text)
-                            // Same font on every line — layout never jumps
-                            // when the current marker moves.
-                            .font(.title.bold())
-                            .fontDesign(.rounded)
-                            .foregroundStyle(.white.opacity(index == currentIndex ? 1 : 0.35))
+                        lyricLine(index: index, line: line)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(index)
                     }
@@ -144,6 +216,30 @@ struct SyncedLyricsView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func lyricLine(index: Int, line: LRCLine) -> some View {
+        if index == currentIndex, !words.isEmpty {
+            // Karaoke rendering: sung words are solid, the active word is
+            // violet, and upcoming words stay dim. Font metrics match the
+            // plain line below so layout never jumps at a line change.
+            KaraokeText(
+                words: words,
+                activeWordIndex: activeWordIndex,
+                font: .system(.title, design: .rounded, weight: .bold),
+                sungColor: .white,
+                activeColor: Night.softViolet,
+                upcomingColor: .white.opacity(0.35)
+            )
+        } else {
+            // Same font on every line — layout never jumps when the current
+            // marker moves.
+            Text(line.text)
+                .font(.title.bold())
+                .fontDesign(.rounded)
+                .foregroundStyle(.white.opacity(index == currentIndex ? 1 : 0.35))
         }
     }
 }

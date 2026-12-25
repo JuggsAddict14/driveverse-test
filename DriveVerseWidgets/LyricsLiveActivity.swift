@@ -30,10 +30,23 @@ struct LyricsLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(context.state.currentLine)
-                            .font(.headline)
+                        if context.state.words.isEmpty {
+                            Text(context.state.currentLine)
+                                .font(.headline)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                        } else {
+                            KaraokeText(
+                                words: context.state.words,
+                                activeWordIndex: context.state.activeWordIndex,
+                                font: .headline,
+                                sungColor: .white,
+                                activeColor: softViolet,
+                                upcomingColor: .white.opacity(0.45)
+                            )
                             .lineLimit(2)
                             .minimumScaleFactor(0.8)
+                        }
                         Text(context.state.nextLine)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -87,12 +100,28 @@ struct LockScreenLyricsView: View {
     /// only steals space from the lyric.
     private var smallBody: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(context.state.currentLine)
-                .font(.title3.bold())
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .contentTransition(.opacity)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if context.state.words.isEmpty {
+                    Text(context.state.currentLine)
+                        .font(.title3.bold())
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                } else {
+                    KaraokeText(
+                        words: context.state.words,
+                        activeWordIndex: context.state.activeWordIndex,
+                        font: .system(.title3, design: .rounded, weight: .bold),
+                        sungColor: .white,
+                        activeColor: softViolet,
+                        upcomingColor: .white.opacity(0.45)
+                    )
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.leading)
+                }
+            }
+            .contentTransition(.opacity)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(context.state.nextLine)
                 .font(.caption2)
@@ -126,10 +155,26 @@ struct LockScreenLyricsView: View {
             }
             .foregroundStyle(.secondary)
 
-            Text(context.state.currentLine)
-                .font(.title2.bold())
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
+            Group {
+                if context.state.words.isEmpty {
+                    Text(context.state.currentLine)
+                        .font(.title2.bold())
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+                } else {
+                    KaraokeText(
+                        words: context.state.words,
+                        activeWordIndex: context.state.activeWordIndex,
+                        font: .system(.title2, design: .rounded, weight: .bold),
+                        sungColor: .white,
+                        activeColor: softViolet,
+                        upcomingColor: .white.opacity(0.45)
+                    )
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.leading)
+                }
+            }
 
             Text(context.state.nextLine)
                 .font(.callout)
