@@ -5,6 +5,11 @@ struct HeroCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    // Design Lab Home defaults: hero lyric 28 × 0.8 = 22.4 px at weight 700;
+    // the up-next preview row is scaled by 1 / lyricActiveScale (1.06).
+    private let homeLyricSize: CGFloat = 22.4
+    private let homePreviewScale: CGFloat = 1.0 / 1.06
+
     var body: some View {
         NavigationLink {
             LyricsScreen()
@@ -95,7 +100,7 @@ struct HeroCard: View {
                     KaraokeText(
                         words: words,
                         activeWordIndex: model.position?.activeWordIndex,
-                        font: .system(.title3, design: .rounded, weight: .semibold),
+                        font: .system(size: homeLyricSize, weight: .bold, design: .rounded),
                         sungColor: .white.opacity(0.9),
                         activeColor: .white,
                         upcomingColor: .white.opacity(0.45)
@@ -105,11 +110,12 @@ struct HeroCard: View {
                 }
             } else {
                 Text("♪ " + (model.position?.currentLine ?? ""))
-                    .font(.title3.weight(.semibold))
+                    .font(.system(size: homeLyricSize, weight: .bold, design: .rounded))
                     .lineLimit(accessibility ? 3 : 2)
             }
             if let next = model.position?.nextLine {
                 Text(next)
+                    .font(.system(size: homeLyricSize * homePreviewScale, weight: .bold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
                     .lineLimit(accessibility ? 2 : 1)
             }

@@ -40,7 +40,7 @@ struct KaraokeText: View {
     let activeWordIndex: Int?
     var font: Font = .body
     var sungColor: Color = .white
-    var activeColor: Color = Color(red: 0xA7 / 255, green: 0x8B / 255, blue: 0xFA / 255)
+    var activeColor: Color = .white
     var upcomingColor: Color = .white.opacity(0.45)
 
     init(
@@ -48,7 +48,7 @@ struct KaraokeText: View {
         activeWordIndex: Int?,
         font: Font = .body,
         sungColor: Color = .white,
-        activeColor: Color = Color(red: 0xA7 / 255, green: 0x8B / 255, blue: 0xFA / 255),
+        activeColor: Color = .white,
         upcomingColor: Color = .white.opacity(0.45)
     ) {
         self.words = words

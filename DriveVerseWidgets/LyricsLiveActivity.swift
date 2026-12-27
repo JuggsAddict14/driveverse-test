@@ -29,19 +29,21 @@ struct LyricsLiveActivity: Widget {
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    // Design Lab Live Activity expanded defaults: 18 px bold rows
+                    // with a 14 px row gap.
+                    VStack(alignment: .leading, spacing: 14) {
                         if context.state.words.isEmpty {
                             Text(context.state.currentLine)
-                                .font(.headline)
+                                .font(.system(size: 18, weight: .bold))
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.8)
                         } else {
                             KaraokeText(
                                 words: context.state.words,
                                 activeWordIndex: context.state.activeWordIndex,
-                                font: .headline,
+                                font: .system(size: 18, weight: .bold),
                                 sungColor: .white,
-                                activeColor: softViolet,
+                                activeColor: .white,
                                 upcomingColor: .white.opacity(0.45)
                             )
                             .lineLimit(2)
@@ -63,7 +65,7 @@ struct LyricsLiveActivity: Widget {
                 // playing, iOS can show that app's icon on the trailing side
                 // and hide whatever we put there.
                 Text(context.state.currentLine)
-                    .font(.caption2)
+                    .font(.system(size: 10, weight: .bold))
                     .lineLimit(1)
                     .frame(maxWidth: 72, alignment: .leading)
             } compactTrailing: {
@@ -115,7 +117,7 @@ struct LockScreenLyricsView: View {
                         activeWordIndex: context.state.activeWordIndex,
                         font: .system(.title3, design: .rounded, weight: .bold),
                         sungColor: .white,
-                        activeColor: softViolet,
+                        activeColor: .white,
                         upcomingColor: .white.opacity(0.45)
                     )
                     .lineLimit(2)
@@ -161,16 +163,16 @@ struct LockScreenLyricsView: View {
             Group {
                 if context.state.words.isEmpty {
                     Text(context.state.currentLine)
-                        .font(.title2.bold())
+                        .font(.system(size: 20.8, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.75)
                 } else {
                     KaraokeText(
                         words: context.state.words,
                         activeWordIndex: context.state.activeWordIndex,
-                        font: .system(.title2, design: .rounded, weight: .bold),
+                        font: .system(size: 20.8, weight: .bold, design: .rounded),
                         sungColor: .white,
-                        activeColor: softViolet,
+                        activeColor: .white,
                         upcomingColor: .white.opacity(0.45)
                     )
                     .lineLimit(2)

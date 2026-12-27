@@ -174,7 +174,8 @@ struct SyncedLyricsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                // Design Lab full-screen lyric gap default: 24 px between line blocks.
+                LazyVStack(alignment: .leading, spacing: 24) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         lyricLine(index: index, line: line)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,15 +223,16 @@ struct SyncedLyricsView: View {
     @ViewBuilder
     private func lyricLine(index: Int, line: LRCLine) -> some View {
         if index == currentIndex, !words.isEmpty {
-            // Karaoke rendering: sung words are solid, the active word is
-            // violet, and upcoming words stay dim. Font metrics match the
-            // plain line below so layout never jumps at a line change.
+            // Karaoke rendering: sung and active words are pure white, and
+            // upcoming words stay dim (Design Lab: no violet intermediate).
+            // Font metrics match the plain line below so layout never jumps
+            // at a line change.
             KaraokeText(
                 words: words,
                 activeWordIndex: activeWordIndex,
                 font: .system(.title, design: .rounded, weight: .bold),
                 sungColor: .white,
-                activeColor: Night.softViolet,
+                activeColor: .white,
                 upcomingColor: .white.opacity(0.35)
             )
         } else {
