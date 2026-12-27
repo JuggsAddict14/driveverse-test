@@ -8,6 +8,7 @@ This is a personal iOS project, but it follows the same branch, review, version,
 - Every change lands through a short-lived branch and a pull request (PR).
 - One branch / PR should have one goal. Do not mix unrelated features and fixes.
 - Never commit `DriveVerse/Resources/Secrets.plist`, `Config/Local.xcconfig`, signing certificates, provisioning profiles, or IPAs. They are all personal or generated.
+- Keep the repo clean: only project files belong here. Do not put workspace exports, research files, zips, patches, or other working material in the repo — especially not in `DriveVerseTests/`, which should contain only Swift test files. Keep local working files in a separate folder outside the clone.
 - CI must be green before merging.
 
 ## Branch names

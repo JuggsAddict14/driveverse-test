@@ -14,9 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runner-check:
+    name: Runner check (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm GitHub-hosted runner can start
+        run: uname -a
+
   core-tests:
     name: Core tests
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
@@ -28,12 +35,18 @@ jobs:
 
   ios-build:
     name: iOS build
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
-      - name: Show toolchain
-        run: xcodebuild -version
+      # The macos-15 image ships Xcode 26 alongside older Xcodes; select it
+      # explicitly so the iOS 26 SDK is used.
+      - name: Select Xcode 26.3
+        run: |
+          set -euo pipefail
+          test -d /Applications/Xcode_26.3.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
+          xcodebuild -version
 
       - name: Use the example Spotify secrets (client ID is only read for the connect button)
         run: cp DriveVerse/Resources/Secrets.example.plist DriveVerse/Resources/Secrets.plist

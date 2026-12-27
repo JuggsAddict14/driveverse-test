@@ -1,7 +1,0 @@
-# Local scratch files that should never be committed
-*.tmp
-*.swp
-*~
-.DS_Store
-Thumbs.db
-logs/
