@@ -314,6 +314,11 @@ enum TTMLParser {
         private var lineText = ""
         private var words: [(timeMs: Int?, text: String)] = []
         private var wordStack: [(timeMs: Int?, text: String)] = []
+        /// Whether this paragraph contains any `<span>` elements. A plain
+        /// paragraph with no spans stays line-timed (`words == []`) so the
+        /// karaoke view falls back to proportional timing instead of treating
+        /// the whole line as one pre-timed word.
+        private var hasSpan = false
 
         func parserDidEndDocument(_ parser: XMLParser) {
             flushPendingParagraph()
@@ -339,7 +344,9 @@ enum TTMLParser {
                 lineText = ""
                 words = []
                 wordStack = []
+                hasSpan = false
             case "span" where inParagraph:
+                hasSpan = true
                 let time = attributeDict["begin"].flatMap(TTMLParser.clockMs)
                 wordStack.append((time, ""))
             default:
@@ -399,11 +406,12 @@ enum TTMLParser {
                 lineText = ""
                 words = []
                 wordStack = []
+                hasSpan = false
             }
             guard let start = lineStart else { return }
             let startMs = max(0, start)
 
-            if !words.isEmpty {
+            if hasSpan, !words.isEmpty {
                 let fallbackEnd = max(start + 1, lineEnd ?? (start + 5000))
                 var resolved = words
                 var previous: Int?

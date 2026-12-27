@@ -16,20 +16,15 @@ concurrency:
 jobs:
   ipa:
     name: Build unsigned IPA
-    # macos-15 (arm64) shares a heavily constrained pool and can sit queued
-    # until the 15-minute limit. macos-15-intel is a separate, free public pool.
-    runs-on: macos-15-intel
+    # Use the Intel macOS pool: arm64 macOS runners can sit queued until the
+    # 15-minute limit. macos-26-intel is a free public runner with the latest
+    # Xcode 26 / iOS 26 SDK and is a separate pool from macos-26 (arm64).
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
 
-      # The macos-15 image ships Xcode 26 alongside older Xcodes; select it
-      # explicitly so the iOS 26 SDK is used.
-      - name: Select Xcode 26.3
-        run: |
-          set -euo pipefail
-          test -d /Applications/Xcode_26.3.app
-          sudo xcode-select -s /Applications/Xcode_26.3.app
-          xcodebuild -version
+      - name: Show toolchain
+        run: xcodebuild -version
 
       - name: Read and validate app version
         id: app_version
