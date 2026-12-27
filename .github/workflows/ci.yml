@@ -14,13 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  runner-check:
-    name: Runner check (Ubuntu)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm GitHub-hosted runner can start
-        run: uname -a
-
   core-tests:
     name: Core tests
     # Use the Intel macOS pool: arm64 macOS runners can sit queued until the
