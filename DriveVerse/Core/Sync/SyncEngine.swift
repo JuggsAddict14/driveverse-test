@@ -1,6 +1,15 @@
 import Foundation
 import Combine
 
+/// One upcoming lyric line (skips instrumental gap events), used by the Live
+/// Activity rolodex to keep row identities stable across line changes.
+struct UpcomingLyricLine: Equatable {
+    let index: Int
+    let text: String
+    let side: LyricSide
+    let duet: Bool
+}
+
 struct LyricsPosition: Equatable {
     let positionMs: Int
     /// Index into the full event timeline (lyrics + instrumental gaps).
@@ -37,6 +46,9 @@ struct LyricsPosition: Equatable {
     let nextLineTimeMs: Int?
     let lineDuet: Bool
     let nextLineDuet: Bool
+    /// Next few lyric lines after the active event (up to four), used by the
+    /// expanded/lock rolodex rows.
+    let upcomingLines: [UpcomingLyricLine]
 }
 
 /// Extrapolates playback position between source reports (Spotify only polls
@@ -44,7 +56,9 @@ struct LyricsPosition: Equatable {
 /// The clock is injected so every code path is unit-testable.
 final class SyncEngine {
     static let seekThresholdMs = 2000
-    static let tickInterval: TimeInterval = 0.5
+    /// Below this deviation a report is treated as polling jitter and ignored.
+    static let jitterThresholdMs = 80
+    static let tickInterval: TimeInterval = 0.25
 
     var now: () -> Date
     private(set) var anchor: NowPlayingState?
@@ -78,8 +92,19 @@ final class SyncEngine {
            current.isPlaying == new.isPlaying,
            new.isPlaying {
             let expected = Self.extrapolatedPositionMs(anchor: current, at: new.capturedAt)
-            if abs(expected - new.positionMs) <= Self.seekThresholdMs {
-                return // within jitter tolerance — keep the smoother existing anchor
+            let delta = new.positionMs - expected
+            if abs(delta) <= Self.jitterThresholdMs {
+                return // polling jitter — keep the smoother existing anchor
+            }
+            if abs(delta) < Self.seekThresholdMs {
+                // Systematic source latency / drift: move 75 % of the way to
+                // the authoritative report without a hard visual jump. This
+                // removes the constant "lyrics are late" offset caused by
+                // e.g. Spotify's network-latency-stale progress_ms while still
+                // smoothing per-poll jitter.
+                let corrected = max(0, new.positionMs - Int((Double(delta) * 0.25).rounded()))
+                anchor = new.with(positionMs: corrected, capturedAt: new.capturedAt)
+                return
             }
         }
         anchor = new // new track, play/pause flip, or a real seek: snap
@@ -153,19 +178,22 @@ final class SyncEngine {
             return activeEvent.text
         }()
 
-        func nextLyricIndex(after index: Int?) -> Int? {
-            var start = (index ?? -1) + 1
-            while start < lines.count {
-                if lines[start].kind == .line { return start }
-                start += 1
+        var upcoming: [UpcomingLyricLine] = []
+        var scan = (index ?? -1) + 1
+        while scan < lines.count && upcoming.count < 4 {
+            let candidate = lines[scan]
+            if candidate.kind == .line {
+                upcoming.append(UpcomingLyricLine(
+                    index: scan, text: candidate.text, side: candidate.side, duet: candidate.duet
+                ))
             }
-            return nil
+            scan += 1
         }
-        let nextIndex = nextLyricIndex(after: index)
-        let nextLine: String? = nextIndex.map { lines[$0].text }
-        let nextLineSide: LyricSide = nextIndex.map { lines[$0].side } ?? .left
+        let nextIndex = upcoming.first?.index
+        let nextLine: String? = upcoming.first?.text
+        let nextLineSide: LyricSide = upcoming.first?.side ?? .left
         let nextLineTimeMs: Int? = nextIndex.map { lines[$0].timeMs }
-        let nextLineDuet: Bool = nextIndex.map { lines[$0].duet } ?? false
+        let nextLineDuet: Bool = upcoming.first?.duet ?? false
 
         var lineProgress = 0.0
         var words: [String] = []
@@ -238,7 +266,8 @@ final class SyncEngine {
             nextLineSide: nextLineSide,
             nextLineTimeMs: nextLineTimeMs,
             lineDuet: lineDuet,
-            nextLineDuet: nextLineDuet
+            nextLineDuet: nextLineDuet,
+            upcomingLines: upcoming
         )
     }
 

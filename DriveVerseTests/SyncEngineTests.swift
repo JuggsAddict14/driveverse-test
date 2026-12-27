@@ -76,11 +76,32 @@ private func state(
         let engine = SyncEngine(now: { fakeNow })
         engine.apply(state(positionMs: 10_000, capturedAt: t0))
 
-        // 1 s later Spotify reports 10.5 s where we extrapolate 11 s — jitter, ignore.
+        // 1 s later the report says 10.95 s where we extrapolate 11 s — within
+        // the 80 ms jitter tolerance, so keep the smoother existing anchor.
         fakeNow = t0.addingTimeInterval(1)
-        engine.apply(state(positionMs: 10_500, capturedAt: fakeNow))
+        engine.apply(state(positionMs: 10_950, capturedAt: fakeNow))
         #expect(engine.anchor?.positionMs == 10_000)
         #expect(engine.anchor?.capturedAt == t0)
+    }
+
+    @Test func driftWithinSeekThresholdCorrectsSmoothly() {
+        var fakeNow = t0
+        let engine = SyncEngine(now: { fakeNow })
+        engine.apply(state(positionMs: 10_000, capturedAt: t0))
+
+        // 1 s later Spotify reports 10.5 s (e.g. stale progress_ms) where we
+        // extrapolate 11 s: correct 75 % of the 500 ms lag (display ends at
+        // 10.625 s, not hard-snapping to 10.5 s).
+        fakeNow = t0.addingTimeInterval(1)
+        engine.apply(state(positionMs: 10_500, capturedAt: fakeNow))
+        #expect(engine.anchor?.positionMs == 10_625)
+        #expect(engine.anchor?.capturedAt == fakeNow)
+
+        // Subsequent reports converge until only jitter remains.
+        fakeNow = t0.addingTimeInterval(2)
+        engine.apply(state(positionMs: 11_500, capturedAt: fakeNow))
+        let corrected = engine.anchor?.positionMs ?? 0
+        #expect(corrected >= 11_500 && corrected <= 11_550)
     }
 
     @Test func seekBeyondThresholdSnaps() {

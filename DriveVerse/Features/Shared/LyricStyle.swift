@@ -7,16 +7,18 @@ import CoreGraphics
 /// intentionally constants: the lab workbench sliders are not app UI.
 enum LyricStyle {
     // Full-screen lyrics
-    static let lyricSize: CGFloat = 28
+    static let lyricSize: CGFloat = 32
     static let lineGap: CGFloat = 24
     static let lyricsStartRatio: CGFloat = 0.28
     static let lyricActiveScale: CGFloat = 1.06
     static let bgScale: CGFloat = 0.65
     static let duetCapFull: CGFloat = 0.75
     static let wordWaveLift: CGFloat = 1.2
-    static let blurMax: CGFloat = 3.2
-    static let blurBase: CGFloat = 0.9
-    static let blurDivisor: CGFloat = 110
+    // Progressive blur: stronger ramp than the lab's 3.2 px cap so lines two
+    // or more below the active line are clearly out of focus on device.
+    static let blurMax: CGFloat = 7.0
+    static let blurBase: CGFloat = 1.0
+    static let blurDivisor: CGFloat = 55
     static let blurTransitionSeconds: Double = 0.28
     static let lineTransitionSeconds: Double = 0.28
 
@@ -43,9 +45,12 @@ enum LyricStyle {
     static let liveActivityBgScale: CGFloat = 0.65
     static let liveActivityDuetCap: CGFloat = 0.75
     static let islandCutoutGap: CGFloat = 14
-    static let expandedSeekGap: CGFloat = 10
-    static let expandedTransportGap: CGFloat = 9
+    // Tightened slightly from the lab's 10 / 9 so the transport row fits inside
+    // the real Dynamic Island's expanded height limit on device.
+    static let expandedSeekGap: CGFloat = 8
+    static let expandedTransportGap: CGFloat = 6
     static let rolodexSeconds: Double = 0.56
+    static let compactCrawlSeconds: Double = 0.8
     static let compactFocusRatio: CGFloat = 0.28
 
     // Instrumental dots
@@ -101,8 +106,11 @@ enum LyricStyle {
     }
 
     static func lockViewportHeight() -> CGFloat {
+        // User feedback: the lock-screen card was far too short. Show the
+        // active block plus several on-deck lines (roughly double the old
+        // 2.5-row viewport so the card has real presence on the Lock Screen).
         let row = lockSize * lockLineHeight
-        return row * 2 + lockGap + row * 0.5
+        return row * 4 + lockGap * 3 + row * 0.5
     }
 
     // MARK: Dot pulse math (lab parity)

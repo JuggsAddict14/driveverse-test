@@ -5,6 +5,16 @@ import SwiftUI
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
 
+/// One upcoming lyric line for the Live Activity rolodex rows. `index` is the
+/// stable event index so SwiftUI can keep the same row identity as it rolls up
+/// from the runner-up slot into the active slot.
+struct LiveRoloLine: Codable, Hashable {
+    var index: Int
+    var text: String
+    var isRight: Bool
+    var isDuet: Bool
+}
+
 /// Shared between the app target and the widget extension.
 /// Keep ContentState tiny — it is serialized on every Activity.update.
 ///
@@ -36,6 +46,11 @@ struct LyricsAttributes: ActivityAttributes {
         var backgroundText: String?
         /// Event index in the parsed lyric timeline (drives rolodex identity).
         var lineIndex: Int?
+        /// Event index of the next lyric line (stable identity for the
+        /// runner-up row as it rolls into the active slot).
+        var nextLineIndex: Int?
+        /// Next few lyric lines (up to four) for the lock-screen queue.
+        var upcomingLines: [LiveRoloLine]
         /// +1 next line (upward rolodex), -1 previous line (downward rolodex).
         var lineDirection: Int
         // Compact-leading horizontal crawl data.
@@ -64,6 +79,8 @@ struct LyricsAttributes: ActivityAttributes {
             nextLineDuet: Bool = false,
             backgroundText: String? = nil,
             lineIndex: Int? = nil,
+            nextLineIndex: Int? = nil,
+            upcomingLines: [LiveRoloLine] = [],
             lineDirection: Int = 1,
             compactLine: String = "",
             compactWordStarts: [Double] = [],
@@ -89,6 +106,8 @@ struct LyricsAttributes: ActivityAttributes {
             self.nextLineDuet = nextLineDuet
             self.backgroundText = backgroundText
             self.lineIndex = lineIndex
+            self.nextLineIndex = nextLineIndex
+            self.upcomingLines = upcomingLines
             self.lineDirection = lineDirection
             self.compactLine = compactLine
             self.compactWordStarts = compactWordStarts

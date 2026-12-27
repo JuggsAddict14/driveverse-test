@@ -35,6 +35,16 @@ struct NowPlayingState: Equatable {
         )
     }
 
+    /// Copy with a corrected position/time pair (used by the sync engine's
+    /// smooth drift correction).
+    func with(positionMs: Int, capturedAt: Date) -> NowPlayingState {
+        NowPlayingState(
+            title: title, artist: artist, album: album,
+            durationMs: durationMs, positionMs: positionMs,
+            isPlaying: isPlaying, source: source, capturedAt: capturedAt
+        )
+    }
+
     /// Same logical track (ignoring position/playback flags).
     func isSameTrack(as other: NowPlayingState) -> Bool {
         title == other.title && artist == other.artist && source == other.source

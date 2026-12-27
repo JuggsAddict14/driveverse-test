@@ -5,25 +5,47 @@ import SwiftUI
 struct HeroCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showLyrics = false
 
+    @ViewBuilder
     var body: some View {
+#if os(iOS)
+        Button {
+            showLyrics = true
+        } label: {
+            cardLabel
+        }
+        .buttonStyle(.plain)
+        // Full-screen cover (instead of a push) with a clear background so the
+        // lyrics sheet can be pulled down like Apple Music, revealing Home
+        // underneath as the whole page follows the drag.
+        .fullScreenCover(isPresented: $showLyrics) {
+            LyricsScreen()
+                .presentationBackground(.clear)
+        }
+#else
         NavigationLink {
             LyricsScreen()
         } label: {
-            cardBody
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .background {
-                    HeroCardBackdrop(palette: .placeholder)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                }
-                .shadow(color: Color(dvHex: 0x130C37, opacity: 0.55), radius: 20, y: 18)
+            cardLabel
         }
         .buttonStyle(.plain)
+#endif
+    }
+
+    private var cardLabel: some View {
+        cardBody
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background {
+                HeroCardBackdrop(palette: .placeholder)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            }
+            .shadow(color: Color(dvHex: 0x130C37, opacity: 0.55), radius: 20, y: 18)
     }
 
     @ViewBuilder

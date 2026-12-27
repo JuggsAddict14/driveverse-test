@@ -22,7 +22,11 @@ final class LiveActivityController {
     /// Updates closer together than this are coalesced (never dropped) and
     /// the newest content always lands via the trailing edge. Track changes
     /// and play/pause flips always send immediately.
-    static let minLineUpdateInterval: TimeInterval = 0.5
+    /// Spacing for non-critical updates (compact crawl progress, word index).
+    /// Must stay comfortably above the 0.56 s rolodex transition so a compact
+    /// progress update can never interrupt the expanded/lock rolodex mid-crawl
+    /// (that interruption is what made the expanded lyrics look frozen/stuck).
+    static let minLineUpdateInterval: TimeInterval = 0.8
 
     private static let log = Logger(subsystem: "com.praveetgupta.driveverse", category: "activity")
 
@@ -138,7 +142,14 @@ final class LiveActivityController {
             contentKey: Self.fingerprint(content)
         ) else { return }
 
-        let critical = key != lastSentTrackKey || state.isPlaying != lastSentIsPlaying
+        let lineChanged = matchedPosition?.lineIndex != lastSentLineIndex
+        // Line changes are critical too: a lyric line must reach the Lock
+        // Screen / Dynamic Island immediately instead of waiting behind a
+        // compact-crawl throttle window (that was the "everything is late"
+        // feel on the Live Activity surfaces).
+        let critical = key != lastSentTrackKey
+            || state.isPlaying != lastSentIsPlaying
+            || lineChanged
         lastSentTrackKey = key
         lastSentIsPlaying = state.isPlaying
         lastSentLineIndex = matchedPosition?.lineIndex
@@ -338,6 +349,13 @@ final class LiveActivityController {
             nextLineDuet: position?.nextLineDuet ?? false,
             backgroundText: position?.backgroundText,
             lineIndex: position?.lineIndex,
+            nextLineIndex: position?.nextLineIndex,
+            upcomingLines: (position?.upcomingLines ?? []).map {
+                LiveRoloLine(
+                    index: $0.index, text: $0.text,
+                    isRight: $0.side == .right, isDuet: $0.duet
+                )
+            },
             lineDirection: lineDirection,
             compactLine: compact.line,
             compactWordStarts: compact.starts,
@@ -418,6 +436,8 @@ final class LiveActivityController {
         result += "\u{1F}" + (content.activeWordIndex.map(String.init) ?? "-")
         result += "\u{1F}" + content.words.joined(separator: "\u{1E}")
         result += "\u{1F}" + (content.lineIndex.map(String.init) ?? "-")
+        result += "\u{1F}" + (content.nextLineIndex.map(String.init) ?? "-")
+        result += "\u{1F}" + content.upcomingLines.map { "\($0.index):\($0.text)" }.joined(separator: "\u{1E}")
         result += "\u{1F}" + (content.isInstrumental ? "1" : "0")
         result += "\u{1F}" + (content.currentLineRight ? "R" : "L")
         result += "\u{1F}" + (content.currentDuet ? "D" : "-")

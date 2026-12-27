@@ -37,29 +37,29 @@ struct LyricsScreen: View {
     @State private var isFollowing = true
     @State private var autoReturnToken = 0
     @State private var idleTask: Task<Void, Never>?
+    // Pull-the-sheet-down state (whole page follows the drag).
+    @State private var pagePull: CGFloat = 0
+    @State private var screenHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
-                LyricsBackdropView()
-                VStack(spacing: 0) {
-                    grabber
-                    header
-                    chipRow
-                    viewport
-                }
-                if showMenu {
-                    menuOverlay
-                }
-                if showTiming {
-                    TimingSheetView(isPresented: $showTiming)
-                        .transition(.opacity)
-                        .zIndex(10)
-                }
+            ZStack(alignment: .top) {
+                Color.black
+                    .opacity(0.42 * Double(min(1, max(0, pagePull / 320))))
+                    .ignoresSafeArea()
+
+                pageContent
+                    .offset(y: pagePull)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .background(Color.black)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: ScreenHeightKey.self, value: proxy.size.height)
+            }
+            .ignoresSafeArea()
+        )
+        .onPreferenceChange(ScreenHeightKey.self) { screenHeight = $0 }
         .ignoresSafeArea(.keyboard)
         .modifier(FullScreenChromeHider())
         .fileImporter(
@@ -99,6 +99,65 @@ struct LyricsScreen: View {
         }
     }
 
+    // MARK: Page composition / pull-to-dismiss
+
+    private var pageContent: some View {
+        ZStack {
+            LyricsBackdropView()
+            VStack(spacing: 0) {
+                topChrome
+                viewport
+            }
+            if showMenu {
+                menuOverlay
+            }
+            if showTiming {
+                TimingSheetView(isPresented: $showTiming)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            grabber
+            header
+            chipRow
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(pageDragGesture)
+    }
+
+    /// Dragging down on the header/chip area pulls the whole page down (the
+    /// same gesture the scroller forwards when it is already at the first line).
+    private var pageDragGesture: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard !reduceMotion else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dy) > abs(dx), dy > 0 else { return }
+                pagePull = min(dy, 520)
+            }
+            .onEnded { value in
+                guard !reduceMotion else { return }
+                let predicted = value.predictedEndTranslation.height
+                if pagePull > 110 || predicted > 260 {
+                    completePullDismiss()
+                } else if pagePull > 0 {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        pagePull = 0
+                    }
+                }
+            }
+    }
+
+    private func completePullDismiss() {
+        dismiss()
+    }
+
     // MARK: Header
 
     private var grabber: some View {
@@ -115,11 +174,6 @@ struct LyricsScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Back to Home")
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8).onEnded { value in
-                if value.translation.height > 28 { dismiss() }
-            }
-        )
     }
 
     private var header: some View {
@@ -275,7 +329,7 @@ struct LyricsScreen: View {
                     .foregroundStyle(Color.white.opacity(0.8))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .synced(let doc):
-                syncedSurface(doc)
+                syncedSurface(doc, screenHeight: screenHeight, pagePull: $pagePull)
             case .plain(let text):
                 PlainLyricsContentView(text: text)
             case .instrumental:
@@ -304,7 +358,11 @@ struct LyricsScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func syncedSurface(_ doc: LyricsDocument) -> some View {
+    private func syncedSurface(
+        _ doc: LyricsDocument,
+        screenHeight: CGFloat,
+        pagePull: Binding<CGFloat>
+    ) -> some View {
         let isPlaying = model.position?.isPlaying ?? false
         return GeometryReader { geo in
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { context in
@@ -327,8 +385,9 @@ struct LyricsScreen: View {
                         readOnlyWordByWord: model.wordByWord,
                         blurEnabled: model.blurNonActiveLines,
                         reduceMotion: reduceMotion,
-                        controlsVisible: controlsVisible,
                         autoReturnToken: autoReturnToken,
+                        screenHeight: screenHeight,
+                        pagePull: pagePull,
                         isFollowing: $isFollowing,
                         onScrollBegan: { clearIdleTimer() },
                         onFlingEnded: {
@@ -340,11 +399,16 @@ struct LyricsScreen: View {
                             // view and chrome exactly as left (lab parity).
                             clearIdleTimer()
                         },
-                        onRevealEnded: { scheduleIdle(recenter: false) },
-                        onReveal: {
-                            setControls(true)
-                            scheduleIdle(recenter: false)
-                        }
+                        onTap: {
+                            if controlsVisible {
+                                setControls(false)
+                                clearIdleTimer()
+                            } else {
+                                setControls(true)
+                                scheduleIdle(recenter: false)
+                            }
+                        },
+                        onPullDismiss: { completePullDismiss() }
                     )
                     LyricsControlsOverlay(
                         visible: controlsVisible,
@@ -353,6 +417,8 @@ struct LyricsScreen: View {
                         isPlaying: isPlaying,
                         reduceMotion: reduceMotion
                     )
+                    // Display-only chrome must never swallow scroll gestures.
+                    .allowsHitTesting(false)
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
@@ -568,6 +634,13 @@ private struct PlainLyricsContentView: View {
 
 // MARK: - Custom scroll surface
 
+private struct ScreenHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct RowHeightKey: PreferenceKey {
     static var defaultValue: [Int: CGFloat] = [:]
     static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
@@ -590,61 +663,88 @@ private struct LyricsScroller: View {
     let readOnlyWordByWord: Bool
     let blurEnabled: Bool
     let reduceMotion: Bool
-    let controlsVisible: Bool
     let autoReturnToken: Int
+    let screenHeight: CGFloat
+    @Binding var pagePull: CGFloat
     @Binding var isFollowing: Bool
     let onScrollBegan: () -> Void
     let onFlingEnded: () -> Void
     let onSlowDragEnded: () -> Void
-    let onRevealEnded: () -> Void
-    let onReveal: () -> Void
+    let onTap: () -> Void
+    let onPullDismiss: () -> Void
 
     @State private var scrollOffset: CGFloat = 0
     @State private var heights: [Int: CGFloat] = [:]
     @State private var hasAligned = false
 
-    private enum DragMode { case none, ignore, reveal, scroll }
+    private enum DragMode { case none, ignore, scroll, pull }
     @State private var dragMode: DragMode = .none
     @State private var dragActive = false
     @State private var dragStartTime = Date()
     @State private var lastTranslation: CGFloat = 0
     @State private var lastMoveTime = Date()
     @State private var velocity: CGFloat = 0
+    @State private var pullStartTranslation: CGFloat = 0
     @State private var indicatorVisible = false
     @State private var indicatorTask: Task<Void, Never>?
+    @State private var momentumTask: Task<Void, Never>?
 
     private let maxTopOverscroll: CGFloat = 100
     private let maxBottomOverscroll: CGFloat = 56
-    private let revealFlickMaxMs: Double = 220
-    private let revealFlickMinSpeed: CGFloat = 0.25
-    private let flingMinSpeed: CGFloat = 0.5
-    private let flingMinDistance: CGFloat = 24
+    // Momentum threshold: low enough that ordinary swipes glide instead of
+    // dead-stopping the instant the finger lifts (0.08 px/ms = 80 pt/s).
+    private let flingMinSpeed: CGFloat = 0.08
+    private let flingMinDistance: CGFloat = 12
+    private let contentTopPadding: CGFloat = 4
+    private let pageDismissDistance: CGFloat = 120
 
     private var anchorIndex: Int {
         activeIndex ?? 0
     }
 
     private func contentY(of index: Int) -> CGFloat {
-        guard index > 0 else { return 0 }
-        var y: CGFloat = 0
+        var y = contentTopPadding
+        guard index > 0 else { return y }
         for i in 0..<index { y += heights[i] ?? 0 }
         return y
     }
 
-    private func desiredOffset(for index: Int, viewportHeight: CGFloat) -> CGFloat {
-        viewportHeight * LyricStyle.lyricsStartRatio - contentY(of: index)
+    private func fullScreenHeight(viewportHeight: CGFloat, viewportTop: CGFloat) -> CGFloat {
+        screenHeight > 1 ? screenHeight : (viewportHeight + viewportTop + 34)
     }
 
-    private func scrollBounds(viewportHeight: CGFloat) -> (min: CGFloat, max: CGFloat) {
+    private func desiredOffset(
+        for index: Int,
+        viewportHeight: CGFloat,
+        viewportTop: CGFloat
+    ) -> CGFloat {
+        // Lab geometry: the active line's top sits at 28 % of the FULL screen
+        // height. Subtracting the scroller's own top offset (header + chips)
+        // makes the active line land at 28 % of the screen instead of ~45 %.
+        let full = fullScreenHeight(viewportHeight: viewportHeight, viewportTop: viewportTop)
+        return full * LyricStyle.lyricsStartRatio - viewportTop - contentY(of: index)
+    }
+
+    private func scrollBounds(
+        viewportHeight: CGFloat,
+        viewportTop: CGFloat
+    ) -> (min: CGFloat, max: CGFloat) {
         let lastIndex = max(0, doc.events.count - 1)
         return (
-            min: desiredOffset(for: lastIndex, viewportHeight: viewportHeight),
-            max: desiredOffset(for: 0, viewportHeight: viewportHeight)
+            min: desiredOffset(for: lastIndex, viewportHeight: viewportHeight, viewportTop: viewportTop),
+            max: desiredOffset(for: 0, viewportHeight: viewportHeight, viewportTop: viewportTop)
         )
     }
 
-    private func align(to index: Int, viewportHeight: CGFloat, animated: Bool) {
-        let target = desiredOffset(for: index, viewportHeight: viewportHeight)
+    private func align(
+        to index: Int,
+        viewportHeight: CGFloat,
+        viewportTop: CGFloat,
+        animated: Bool
+    ) {
+        momentumTask?.cancel()
+        momentumTask = nil
+        let target = desiredOffset(for: index, viewportHeight: viewportHeight, viewportTop: viewportTop)
         if animated && !reduceMotion {
             withAnimation(.timingCurve(0.22, 0.82, 0.22, 1, duration: 0.45)) {
                 scrollOffset = target
@@ -667,8 +767,13 @@ private struct LyricsScroller: View {
         return min(max(next, 0), l - 0.05)
     }
 
-    private func scrollWithOverscroll(current: CGFloat, delta: CGFloat, viewportHeight: CGFloat) -> CGFloat {
-        let bounds = scrollBounds(viewportHeight: viewportHeight)
+    private func scrollWithOverscroll(
+        current: CGFloat,
+        delta: CGFloat,
+        viewportHeight: CGFloat,
+        viewportTop: CGFloat
+    ) -> CGFloat {
+        let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
         var p = current
         if delta > 0 {
             if p >= bounds.max {
@@ -705,12 +810,13 @@ private struct LyricsScroller: View {
     var body: some View {
         GeometryReader { geo in
             let viewportHeight = geo.size.height
+            let viewportTop = max(0, geo.frame(in: .global).minY - pagePull)
             let contentWidth = max(1, geo.size.width - 42)
             ZStack(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(doc.events.enumerated()), id: \.offset) { index, event in
-                            rowView(index: index, event: event, contentWidth: contentWidth, viewportHeight: viewportHeight)
+                            rowView(index: index, event: event, contentWidth: contentWidth)
                                 .background(
                                     GeometryReader { proxy in
                                         Color.clear.preference(
@@ -723,6 +829,8 @@ private struct LyricsScroller: View {
                         creditsView
                     }
                     .padding(.horizontal, 21)
+                    .padding(.top, contentTopPadding)
+                    .padding(.bottom, 420)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .offset(y: scrollOffset)
                 }
@@ -739,7 +847,7 @@ private struct LyricsScroller: View {
                 }
 
                 if indicatorVisible {
-                    scrollIndicator(viewportHeight: viewportHeight)
+                    scrollIndicator(viewportHeight: viewportHeight, viewportTop: viewportTop)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .padding(.trailing, 4)
                         .allowsHitTesting(false)
@@ -748,45 +856,79 @@ private struct LyricsScroller: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .clipped()
-            .gesture(dragGesture(viewportHeight: viewportHeight))
+            .gesture(dragGesture(viewportHeight: viewportHeight, viewportTop: viewportTop))
+            .simultaneousGesture(TapGesture().onEnded { onTap() })
             .onPreferenceChange(RowHeightKey.self) { newHeights in
                 guard newHeights != heights else { return }
                 heights = newHeights
                 if isFollowing, hasAligned || !heights.isEmpty {
-                    align(to: anchorIndex, viewportHeight: viewportHeight, animated: hasAligned && !reduceMotion)
+                    align(
+                        to: anchorIndex,
+                        viewportHeight: viewportHeight,
+                        viewportTop: viewportTop,
+                        animated: hasAligned && !reduceMotion
+                    )
                 }
             }
             .onChange(of: activeIndex) { _, _ in
                 if isFollowing {
-                    align(to: anchorIndex, viewportHeight: viewportHeight, animated: hasAligned && !reduceMotion)
+                    align(
+                        to: anchorIndex,
+                        viewportHeight: viewportHeight,
+                        viewportTop: viewportTop,
+                        animated: hasAligned && !reduceMotion
+                    )
                 }
             }
             .onChange(of: autoReturnToken) { _, _ in
                 if isFollowing {
-                    align(to: anchorIndex, viewportHeight: viewportHeight, animated: hasAligned && !reduceMotion)
+                    align(
+                        to: anchorIndex,
+                        viewportHeight: viewportHeight,
+                        viewportTop: viewportTop,
+                        animated: hasAligned && !reduceMotion
+                    )
+                }
+            }
+            .onChange(of: screenHeight) { _, _ in
+                if isFollowing, hasAligned {
+                    align(
+                        to: anchorIndex,
+                        viewportHeight: viewportHeight,
+                        viewportTop: viewportTop,
+                        animated: false
+                    )
                 }
             }
             .onAppear {
-                if !hasAligned { align(to: anchorIndex, viewportHeight: viewportHeight, animated: false) }
+                if !hasAligned { align(to: anchorIndex, viewportHeight: viewportHeight, viewportTop: viewportTop, animated: false) }
             }
             .onDisappear {
                 indicatorTask?.cancel()
+                momentumTask?.cancel()
             }
         }
     }
 
     @ViewBuilder
-    private func rowView(index: Int, event: LRCLine, contentWidth: CGFloat, viewportHeight: CGFloat) -> some View {
+    private func rowView(index: Int, event: LRCLine, contentWidth: CGFloat) -> some View {
         if event.kind == .instrumental {
-            if index == activeIndex {
-                let nextLineStart: Int? = doc.events[(index + 1)...].first(where: { $0.kind == .line })?.timeMs
-                LyricsDotsRow(
-                    event: event,
-                    nextLineStartMs: nextLineStart,
-                    nowMs: nowMs,
-                    reduceMotion: reduceMotion
-                )
-            }
+            // Keep the dots view in the hierarchy (collapsed when inactive)
+            // instead of switching EmptyView <-> LyricsDotsRow; that keeps
+            // row-height measurement stable so dots reliably appear and get
+            // aligned when the instrumental block becomes active.
+            let isActive = index == activeIndex
+            let nextLineStart: Int? = doc.events[(index + 1)...].first(where: { $0.kind == .line })?.timeMs
+            LyricsDotsRow(
+                event: event,
+                nextLineStartMs: nextLineStart,
+                nowMs: nowMs,
+                reduceMotion: reduceMotion
+            )
+            .opacity(isActive ? 1 : 0)
+            .frame(height: isActive ? nil : 0, alignment: .top)
+            .clipped()
+            .allowsHitTesting(false)
         } else {
             let isActive = index == activeIndex
             let isPast = activeIndex.map { index < $0 } ?? false
@@ -831,10 +973,10 @@ private struct LyricsScroller: View {
         }
     }
 
-    private func scrollIndicator(viewportHeight: CGFloat) -> some View {
+    private func scrollIndicator(viewportHeight: CGFloat, viewportTop: CGFloat) -> some View {
         let pad: CGFloat = 10
         let trackH = max(40, viewportHeight - pad * 2)
-        let bounds = scrollBounds(viewportHeight: viewportHeight)
+        let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
         let range = max(0, bounds.max - bounds.min)
         let normalH = min(max(trackH * (viewportHeight / (viewportHeight + range)), 32), trackH * 0.58)
         let minH = min(normalH, 16)
@@ -861,7 +1003,7 @@ private struct LyricsScroller: View {
             .shadow(color: .black.opacity(0.28), radius: 2.5)
     }
 
-    private func dragGesture(viewportHeight: CGFloat) -> some Gesture {
+    private func dragGesture(viewportHeight: CGFloat, viewportTop: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if !dragActive {
@@ -871,32 +1013,40 @@ private struct LyricsScroller: View {
                     lastTranslation = 0
                     lastMoveTime = Date()
                     velocity = 0
+                    pullStartTranslation = 0
+                    momentumTask?.cancel()
+                    momentumTask = nil
                 }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if dragMode == .none {
                     if abs(dx) < 10 && abs(dy) < 10 { return }
-                    if abs(dx) > abs(dy) && abs(dy) < 10 {
+                    if abs(dx) > abs(dy) && abs(dy) < 14 {
                         dragMode = .ignore
                         return
                     }
-                    let elapsedMs = Date().timeIntervalSince(dragStartTime) * 1000
-                    let quickDownwardFlick = elapsedMs <= revealFlickMaxMs
-                        && dy > 0 && abs(dy) > abs(dx)
-                        && dy / max(1, CGFloat(elapsedMs)) >= revealFlickMinSpeed
-                    if quickDownwardFlick && !controlsVisible {
-                        dragMode = .reveal
-                        onReveal()
-                        return
+                    let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
+                    if dy > 0 && scrollOffset >= bounds.max - 0.5 {
+                        // Already at the first line: dragging down pulls the
+                        // whole lyrics page down (sheet style) instead of
+                        // rubber-banding the content.
+                        dragMode = .pull
+                        pullStartTranslation = dy
+                        pagePull = 0
+                        isFollowing = false
+                        onScrollBegan()
+                    } else {
+                        dragMode = .scroll
+                        isFollowing = false
+                        onScrollBegan()
+                        showIndicator()
+                        lastTranslation = dy
+                        lastMoveTime = Date()
+                        velocity = 0
                     }
-                    dragMode = .scroll
-                    isFollowing = false
-                    onScrollBegan()
-                    showIndicator()
-                    lastTranslation = 0
-                    lastMoveTime = Date()
                 }
-                if dragMode == .scroll {
+                switch dragMode {
+                case .scroll:
                     let delta = dy - lastTranslation
                     let now = Date()
                     let dtMs = now.timeIntervalSince(lastMoveTime) * 1000
@@ -907,10 +1057,31 @@ private struct LyricsScroller: View {
                     lastTranslation = dy
                     lastMoveTime = now
                     if delta != 0 {
-                        scrollOffset = scrollWithOverscroll(
-                            current: scrollOffset, delta: delta, viewportHeight: viewportHeight
-                        )
+                        let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
+                        if delta > 0 && scrollOffset + delta >= bounds.max {
+                            // Reached the first line mid-drag: hand off to the
+                            // whole-page pull without a discontinuity.
+                            scrollOffset = bounds.max
+                            dragMode = .pull
+                            pullStartTranslation = dy
+                            pagePull = 0
+                        } else {
+                            scrollOffset = scrollWithOverscroll(
+                                current: scrollOffset,
+                                delta: delta,
+                                viewportHeight: viewportHeight,
+                                viewportTop: viewportTop
+                            )
+                        }
                     }
+                case .pull:
+                    if reduceMotion {
+                        pagePull = 0
+                    } else {
+                        pagePull = min(max(0, dy - pullStartTranslation), 520)
+                    }
+                case .none, .ignore:
+                    break
                 }
             }
             .onEnded { value in
@@ -922,29 +1093,97 @@ private struct LyricsScroller: View {
                 dragActive = false
                 dragMode = .none
                 lastTranslation = 0
-                if mode == .scroll {
-                    let wasFling = abs(totalDy) >= flingMinDistance && abs(effectiveVelocity) >= flingMinSpeed
-                    let bounds = scrollBounds(viewportHeight: viewportHeight)
+                switch mode {
+                case .scroll:
+                    let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
                     let clamped = min(max(scrollOffset, bounds.min), bounds.max)
+                    scheduleIndicatorHide()
+                    let shouldFling = abs(totalDy) >= flingMinDistance
+                        && abs(effectiveVelocity) >= flingMinSpeed
                     if abs(clamped - scrollOffset) > 0.5 {
                         if reduceMotion {
                             scrollOffset = clamped
                         } else {
-                            withAnimation(.easeOut(duration: 0.34)) { scrollOffset = clamped }
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                scrollOffset = clamped
+                            }
                         }
-                    }
-                    scheduleIndicatorHide()
-                    if wasFling {
+                        if shouldFling { onFlingEnded() }
+                    } else if shouldFling {
                         onFlingEnded()
+                        startMomentum(
+                            velocity: effectiveVelocity,
+                            viewportHeight: viewportHeight,
+                            viewportTop: viewportTop
+                        )
                     } else {
                         onSlowDragEnded()
                     }
-                } else if mode == .reveal {
-                    onRevealEnded()
-                } else if mode == .ignore {
-                    // No state change.
+                case .pull:
+                    let predicted = value.predictedEndTranslation.height - pullStartTranslation
+                    if pagePull > pageDismissDistance || predicted > 260
+                        || (effectiveVelocity > 0.8 && pagePull > 48) {
+                        onPullDismiss()
+                    } else {
+                        if reduceMotion {
+                            pagePull = 0
+                        } else {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                pagePull = 0
+                            }
+                        }
+                        onFlingEnded()
+                    }
+                case .ignore, .none:
+                    break
                 }
             }
+    }
+
+    /// UIScrollView-style inertial glide after the finger lifts: velocity
+    /// decays exponentially (0.998 per ms) and the view bounces softly if it
+    /// reaches either end of the lyric range.
+    private func startMomentum(
+        velocity initialVelocity: CGFloat,
+        viewportHeight: CGFloat,
+        viewportTop: CGFloat
+    ) {
+        momentumTask?.cancel()
+        guard !reduceMotion, abs(initialVelocity) > 0.001 else { return }
+        momentumTask = Task { @MainActor in
+            var v = initialVelocity
+            var last = Date()
+            var position = scrollOffset
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 8_000_000)
+                if Task.isCancelled { return }
+                let now = Date()
+                let dt = min(0.05, max(0.001, now.timeIntervalSince(last)))
+                last = now
+                v *= CGFloat(pow(0.998, Double(dt * 1000)))
+                position += v * CGFloat(dt * 1000)
+                let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
+                if position >= bounds.max {
+                    scrollOffset = bounds.max + min(28, abs(v) * 40)
+                    break
+                }
+                if position <= bounds.min {
+                    scrollOffset = bounds.min - min(maxBottomOverscroll, abs(v) * 90)
+                    break
+                }
+                scrollOffset = position
+                if abs(v) < 0.02 { break }
+            }
+            guard !Task.isCancelled else { return }
+            let bounds = scrollBounds(viewportHeight: viewportHeight, viewportTop: viewportTop)
+            let clamped = min(max(scrollOffset, bounds.min), bounds.max)
+            if abs(clamped - scrollOffset) > 0.5 {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                    scrollOffset = clamped
+                }
+            }
+            scheduleIndicatorHide()
+        }
     }
 
 }

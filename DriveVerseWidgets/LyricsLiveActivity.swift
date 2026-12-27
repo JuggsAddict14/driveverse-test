@@ -23,7 +23,10 @@ struct LyricsLiveActivity: Widget {
             LockScreenLyricsView(context: context)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.center) {
+                // Use the bottom region (full width, below the sensor housing)
+                // instead of .center: .center constrains height and was cutting
+                // the transport row (play/pause) off on device.
+                DynamicIslandExpandedRegion(.bottom) {
                     ExpandedIslandLyricsView(state: context.state)
                 }
             } compactLeading: {
@@ -53,9 +56,24 @@ private enum RoloVariant {
     var lineHeight: CGFloat { self == .expanded ? LyricStyle.islandLineHeight : LyricStyle.lockLineHeight }
     var gap: CGFloat { self == .expanded ? LyricStyle.expandedGap : LyricStyle.lockGap }
     var viewportHeight: CGFloat {
-        let row = fontSize * lineHeight
-        return row * 2 + gap + row * 0.5
+        switch self {
+        case .expanded: return LyricStyle.expandedViewportHeight()
+        case .lock: return LyricStyle.lockViewportHeight()
+        }
     }
+}
+
+/// One row in the rolodex. `id` is the lyric's stable event index so the
+/// runner-up row keeps its identity and physically rolls up into the active
+/// slot (instead of the whole block being replaced via `.id(lineIndex)`).
+private struct RoloRow: Identifiable {
+    let id: Int
+    let text: String
+    let isInstrumental: Bool
+    let isActive: Bool
+    let isRight: Bool
+    let isDuet: Bool
+    let background: String?
 }
 
 private struct RoloLyricsViewport: View {
@@ -64,42 +82,70 @@ private struct RoloLyricsViewport: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var rows: [RoloRow] {
+        let activeIndex = state.lineIndex ?? -1
+        var result: [RoloRow] = []
+        if state.isInstrumental {
+            result.append(RoloRow(
+                id: activeIndex, text: "", isInstrumental: true, isActive: true,
+                isRight: false, isDuet: false, background: nil
+            ))
+        } else {
+            result.append(RoloRow(
+                id: activeIndex, text: state.currentLine, isInstrumental: false, isActive: true,
+                isRight: state.currentLineRight, isDuet: state.currentDuet,
+                background: state.backgroundText
+            ))
+        }
+
+        let maxUpcoming = variant == .expanded ? 1 : 4
+        if !state.upcomingLines.isEmpty {
+            for (offset, line) in state.upcomingLines.prefix(maxUpcoming).enumerated() {
+                let id = line.index == activeIndex ? activeIndex + 1000 + offset : line.index
+                result.append(RoloRow(
+                    id: id, text: line.text, isInstrumental: false, isActive: false,
+                    isRight: line.isRight, isDuet: line.isDuet, background: nil
+                ))
+            }
+        } else if !state.nextLine.isEmpty {
+            let raw = state.nextLineIndex ?? (activeIndex + 1)
+            let id = raw == activeIndex ? activeIndex + 1000 : raw
+            result.append(RoloRow(
+                id: id, text: state.nextLine, isInstrumental: false, isActive: false,
+                isRight: state.nextLineRight, isDuet: state.nextLineDuet, background: nil
+            ))
+        }
+        return result
+    }
+
     var body: some View {
         let forward = state.lineDirection >= 0
         let insertion: AnyTransition = .move(edge: forward ? .bottom : .top)
         let removal: AnyTransition = .move(edge: forward ? .top : .bottom)
-        ZStack(alignment: .topLeading) {
-            GeometryReader { geo in
-                VStack(alignment: .leading, spacing: variant.gap) {
-                    activeRow(width: geo.size.width)
-                    runnerUpRow(width: geo.size.width)
+        let rowTransition: AnyTransition = reduceMotion
+            ? .identity
+            : .asymmetric(insertion: insertion, removal: removal)
+        let curve = Animation.timingCurve(0.22, 0.82, 0.22, 1, duration: LyricStyle.rolodexSeconds)
+
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: variant.gap) {
+                ForEach(rows) { row in
+                    rowView(row, width: geo.size.width)
+                        .transition(rowTransition)
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .id(state.lineIndex ?? -1)
-            .transition(
-                reduceMotion
-                    ? .identity
-                    : .asymmetric(insertion: insertion, removal: removal)
-            )
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, minHeight: variant.viewportHeight, maxHeight: variant.viewportHeight, alignment: .topLeading)
         .clipped()
-        .animation(
-            reduceMotion
-                ? nil
-                : .timingCurve(0.22, 0.82, 0.22, 1, duration: LyricStyle.rolodexSeconds),
-            value: state.lineIndex
-        )
+        .animation(reduceMotion ? nil : curve, value: state.lineIndex)
+        .animation(reduceMotion ? nil : curve, value: state.lineDirection)
     }
 
     @ViewBuilder
-    private func activeRow(width: CGFloat) -> some View {
+    private func rowView(_ row: RoloRow, width: CGFloat) -> some View {
         let size = variant.fontSize
-        let capWidth = width * ((state.currentLineRight || state.currentDuet) ? LyricStyle.liveActivityDuetCap : 1)
-        let align: Alignment = state.currentLineRight ? .trailing : .leading
-        let textAlign: TextAlignment = state.currentLineRight ? .trailing : .leading
-        if state.isInstrumental {
+        if row.isInstrumental {
             HStack {
                 Spacer(minLength: 0)
                 HStack(spacing: LyricStyle.liveActivityDotSize * LyricStyle.dotInactiveScale) {
@@ -113,17 +159,20 @@ private struct RoloLyricsViewport: View {
             }
             .frame(maxWidth: .infinity, minHeight: size * variant.lineHeight, maxHeight: size * variant.lineHeight)
         } else {
-            VStack(alignment: state.currentLineRight ? .trailing : .leading, spacing: 0) {
-                Text(state.currentLine)
+            let capWidth = width * ((row.isRight || row.isDuet) ? LyricStyle.liveActivityDuetCap : 1)
+            let align: Alignment = row.isRight ? .trailing : .leading
+            let textAlign: TextAlignment = row.isRight ? .trailing : .leading
+            VStack(alignment: row.isRight ? .trailing : .leading, spacing: 0) {
+                Text(row.text)
                     .font(.system(size: size, weight: .bold))
                     .tracking(-size * 0.01)
                     .lineSpacing(size * max(0, variant.lineHeight - 1.19))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(row.isActive ? Color.white : Color.white.opacity(0.46))
                     .multilineTextAlignment(textAlign)
                     .lineLimit(2)
                     .frame(width: capWidth, alignment: align)
                     .fixedSize(horizontal: false, vertical: true)
-                if let bg = state.backgroundText, !bg.isEmpty {
+                if row.isActive, let bg = row.background, !bg.isEmpty {
                     Text(bg)
                         .font(.system(size: size * LyricStyle.liveActivityBgScale, weight: .semibold))
                         .foregroundStyle(softViolet2.opacity(0.82))
@@ -135,25 +184,6 @@ private struct RoloLyricsViewport: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: align)
-        }
-    }
-
-    @ViewBuilder
-    private func runnerUpRow(width: CGFloat) -> some View {
-        if !state.nextLine.isEmpty {
-            let size = variant.fontSize
-            let capWidth = width * ((state.nextLineRight || state.nextLineDuet) ? LyricStyle.liveActivityDuetCap : 1)
-            let align: Alignment = state.nextLineRight ? .trailing : .leading
-            let textAlign: TextAlignment = state.nextLineRight ? .trailing : .leading
-            Text(state.nextLine)
-                .font(.system(size: size, weight: .bold))
-                .tracking(-size * 0.01)
-                .lineSpacing(size * max(0, variant.lineHeight - 1.19))
-                .foregroundStyle(Color.white.opacity(0.46))
-                .multilineTextAlignment(textAlign)
-                .lineLimit(1)
-                .frame(width: capWidth, alignment: align)
-                .frame(maxWidth: .infinity, alignment: align)
         }
     }
 }
@@ -178,17 +208,17 @@ private struct ExpandedIslandLyricsView: View {
             .padding(.top, LyricStyle.expandedSeekGap)
             .accessibilityHidden(true)
 
-            // Transport row 9 px below the seek bar; no app icon in expanded.
+            // Transport row below the seek bar; no app icon in expanded.
             HStack(spacing: 26) {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 17, weight: .bold))
-                    .frame(width: 30, height: 30)
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(width: 28, height: 28)
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 21, weight: .bold))
-                    .frame(width: 38, height: 38)
+                    .font(.system(size: 20, weight: .bold))
+                    .frame(width: 34, height: 34)
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 17, weight: .bold))
-                    .frame(width: 30, height: 30)
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(width: 28, height: 28)
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
@@ -196,7 +226,6 @@ private struct ExpandedIslandLyricsView: View {
             .accessibilityHidden(true)
         }
         .padding(.horizontal, 2)
-        .padding(.top, 2)
     }
 }
 
@@ -246,11 +275,11 @@ private struct CompactCrawlView: View {
         }
         .frame(width: wingWidth, height: 14, alignment: .leading)
         .animation(
-            reduceMotion ? nil : .linear(duration: 0.45),
+            reduceMotion ? nil : .linear(duration: LyricStyle.compactCrawlSeconds),
             value: state.compactActiveWordIndex
         )
         .animation(
-            reduceMotion ? nil : .linear(duration: 0.45),
+            reduceMotion ? nil : .linear(duration: LyricStyle.compactCrawlSeconds),
             value: state.compactLineProgress
         )
     }

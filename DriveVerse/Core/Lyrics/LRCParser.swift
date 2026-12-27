@@ -762,8 +762,12 @@ enum RichLyricsParser {
         guard !events.isEmpty else { return nil }
         let maxEnd = events.map { $0.endMs ?? $0.timeMs }.max() ?? 0
         let duration = metaLength.map { max($0, maxEnd) } ?? (maxEnd + 1500)
+        // Synthesize instrumental blocks for intro / trailing gaps so the
+        // full-screen dots appear for plain line-sync LRC too (same MIN_GAP
+        // rule the LRCX and TTML parsers already use).
+        let filled = fillInstrumentalGaps(events, durationMs: duration)
         let writers = writers(metadata: meta, fallbackArtist: fallbackArtist)
-        return LyricsDocument(events: events, writers: writers, format: .lrc, durationMs: duration)
+        return LyricsDocument(events: filled.events, writers: writers, format: .lrc, durationMs: filled.durationMs)
     }
 
     // MARK: LRCX
