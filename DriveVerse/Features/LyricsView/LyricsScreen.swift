@@ -5,6 +5,20 @@ import UniformTypeIdentifiers
 import UIKit
 #endif
 
+/// Hides the navigation chrome for full-screen lyrics. The bar modifiers only
+/// exist on iOS-family platforms, so the SwiftPM macOS core build skips them.
+private struct FullScreenChromeHider: ViewModifier {
+    func body(content: Content) -> some View {
+#if os(iOS)
+        content
+            .navigationBarBackButtonHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+#else
+        content
+#endif
+    }
+}
+
 /// Full-screen immersive lyrics (1.3.0 Design Lab "Apple Music-style open
 /// lyrics" surface). Playback chrome is display-only: DriveVerse observes
 /// another app's playback and cannot seek or skip in 1.3.0.
@@ -47,8 +61,7 @@ struct LyricsScreen: View {
         }
         .background(Color.black)
         .ignoresSafeArea(.keyboard)
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
+        .modifier(FullScreenChromeHider())
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: importTypes,
