@@ -113,13 +113,7 @@ final class LocalLyricsStore {
     /// Reads a file chosen with the system document picker and classifies it:
     /// TTML/XML → `.ttml`, timed LRC → `.synced`, everything else → `.plain`.
     func importFile(at url: URL, signature: String) throws -> LyricsFetchResult {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessing { url.stopAccessingSecurityScopedResource() }
-        }
-        guard let data = try? Data(contentsOf: url) else {
-            throw LocalLyricsError.unreadable
-        }
+        let data = try readPickedFile(at: url)
         let raw = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw LocalLyricsError.emptyFile }
@@ -144,6 +138,34 @@ final class LocalLyricsStore {
         }
         store(result, signature: signature)
         return result
+    }
+
+    /// Cloud File Provider extensions (OneDrive, iCloud Drive, Dropbox…) can
+    /// hand the picker a placeholder URL whose bytes are not local yet. A plain
+    /// `Data(contentsOf:)` then fails with "Couldn't read that lyrics file."
+    /// Coordinating the read asks the provider to materialize the file first.
+    /// Local URLs are still read directly as a fallback.
+    private func readPickedFile(at url: URL) throws -> Data {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { url.stopAccessingSecurityScopedResource() }
+        }
+
+        var coordinatedData: Data?
+        var coordinationError: NSError?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+            coordinatedData = try? Data(contentsOf: readURL)
+        }
+        if let coordinatedData {
+            return coordinatedData
+        }
+        // Some already-local URLs work without coordination even when the
+        // coordinator reports an error; keep that path working.
+        if let direct = try? Data(contentsOf: url) {
+            return direct
+        }
+        throw LocalLyricsError.unreadable
     }
 
     private func fileURL(for signature: String) -> URL {

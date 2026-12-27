@@ -115,6 +115,36 @@ import Foundation
         #expect(plain == .plain("Just words"))
     }
 
+    @Test func importAcceptsMillisecondLRCWithMetadata() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let source = """
+        [ti:Example Song]
+        [ar:Example Artist]
+        [length:205.30]
+        [00:11.512]First line
+        [01:12.916]Second line
+        """
+        let url = dir.appendingPathComponent("milliseconds.lrc")
+        try source.write(to: url, atomically: true, encoding: .utf8)
+
+        let imported = try store.importFile(at: url, signature: "milliseconds")
+        #expect(imported == .synced(source))
+        #expect(store.lookup(signature: "milliseconds") == .synced(source))
+    }
+
+    @Test func missingImportIsRejectedAsUnreadable() throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("missing.lrc")
+        #expect(throws: LocalLyricsError.unreadable) {
+            _ = try store.importFile(at: url, signature: "missing")
+        }
+        #expect(!store.has(signature: "missing"))
+    }
+
     @Test func emptyImportIsRejected() throws {
         let (store, dir) = makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

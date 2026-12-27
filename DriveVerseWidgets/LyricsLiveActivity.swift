@@ -59,13 +59,16 @@ struct LyricsLiveActivity: Widget {
                         .padding(.horizontal, 4)
                 }
             } compactLeading: {
-                Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
-                    .foregroundStyle(softViolet)
-            } compactTrailing: {
+                // Keep the lyric on the left: when the music source starts
+                // playing, iOS can show that app's icon on the trailing side
+                // and hide whatever we put there.
                 Text(context.state.currentLine)
                     .font(.caption2)
                     .lineLimit(1)
-                    .frame(maxWidth: 72)
+                    .frame(maxWidth: 72, alignment: .leading)
+            } compactTrailing: {
+                Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
+                    .foregroundStyle(softViolet)
             } minimal: {
                 Image(systemName: "music.note")
                     .foregroundStyle(softViolet)
