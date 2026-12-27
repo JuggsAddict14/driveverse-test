@@ -5,7 +5,8 @@
 <h1 align="center">DriveVerse</h1>
 
 <p align="center">
-  <a href="https://github.com/praveetgupta/driveverse/actions/workflows/ci.yml"><img src="https://github.com/praveetgupta/driveverse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/JuggsAddict14/driveverse-test/actions/workflows/ci.yml"><img src="https://github.com/JuggsAddict14/driveverse-test/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/JuggsAddict14/driveverse-test/releases"><img src="https://img.shields.io/github/v/release/JuggsAddict14/driveverse-test?display_name=tag" alt="Latest release"></a>
 </p>
 
 <p align="center"><strong>Live, time-synced song lyrics on your car's CarPlay screen — for whatever you're already playing in Apple Music or Spotify.</strong></p>
@@ -75,8 +76,8 @@ A few details worth knowing:
 ### 1. Get the code and open it
 
 ```bash
-git clone https://github.com/praveetgupta/driveverse.git
-cd driveverse
+git clone https://github.com/JuggsAddict14/driveverse-test.git
+cd driveverse-test
 ```
 
 The Xcode project is checked in, so you can open `DriveVerse.xcodeproj` directly. (If you ever change which files exist, regenerate it with `./scripts/generate.sh`, which needs `brew install xcodegen`.)
@@ -119,6 +120,17 @@ Then edit `Config/Local.xcconfig` and set:
 - **Media & Apple Music** — needed to see what Apple Music is playing.
 - **Live Activities** — turn on **More Frequent Updates** under Settings → DriveVerse → Live Activities, or the lyrics stop updating after about 30 seconds in the background.
 - **Location (While Using)** — asked the first time you turn on Drive Mode. It's how the app stays awake in the background (explained below). Say yes to the "Always" upgrade later only if you want the hands-free CarPlay automation.
+
+## GitHub Actions and releases
+
+This fork is set up to build and release through GitHub Actions on a free public-repo account:
+
+- **CI** runs the core tests and an unsigned iOS Simulator build on every pull request and on pushes to `main`.
+- **Build IPA** can be started manually for any branch, and runs automatically when a `vX.Y.Z` tag is pushed. It verifies the tag matches `Config/Version.xcconfig`, builds an unsigned `DriveVerse-<version>.ipa`, uploads it as a workflow artifact, and attaches it to the GitHub Release.
+- **Versioning** is `MAJOR.MINOR.PATCH` (feature releases like `1.3.0`, hotfix groups like `1.2.1`, `1.2.2`). `Config/Version.xcconfig` is the single source of truth for the app and widget; bump it with `./scripts/set-version.sh 1.3` or `./scripts/set-version.sh 1.2.1`.
+- **Release artifacts are unsigned.** Sign them with your own Apple ID before installing; never commit signing files or `Secrets.plist`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch model, PR checklist, release steps, and the one-time GitHub settings (Actions permissions, optional `SPOTIFY_CLIENT_ID` secret, and `main` protection).
 
 ## Using it in the car
 
@@ -191,7 +203,7 @@ It covers lyric parsing, title/artist matching, the sync engine, the LRCLIB clie
 ## How the project is organized
 
 ```
-Config/           Shared xcconfig build settings (Base.xcconfig + your gitignored Local.xcconfig)
+Config/           Shared xcconfig build settings (Base, Version, and your gitignored Local.xcconfig)
 DriveVerse/
 ├── App/            App entry point, Drive Mode shortcuts, demo mode, and the main wiring
 ├── Core/

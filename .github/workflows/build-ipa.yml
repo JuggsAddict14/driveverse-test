@@ -1,12 +1,48 @@
 name: Build IPA
+
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   ipa:
+    name: Build unsigned IPA
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+
+      - name: Read and validate app version
+        id: app_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="Config/Version.xcconfig"
+          version="$(sed -n 's/^MARKETING_VERSION *= *\([^[:space:]]*\).*/\1/p' "$file" | head -n 1)"
+          build="$(sed -n 's/^CURRENT_PROJECT_VERSION *= *\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)"
+          if [ -z "$version" ] || [ -z "$build" ]; then
+            echo "::error::Could not read MARKETING_VERSION / CURRENT_PROJECT_VERSION from $file"
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match $file (v${version}). Bump the version or fix the tag."
+            exit 1
+          fi
+          ipa="DriveVerse-${version}.ipa"
+          {
+            echo "version=${version}"
+            echo "build=${build}"
+            echo "ipa=${ipa}"
+          } >> "$GITHUB_OUTPUT"
+          echo "DriveVerse ${version} (build ${build}) -> ${ipa}"
 
       - name: Create Secrets.plist
         env:
@@ -31,11 +67,34 @@ jobs:
 
       - name: Package IPA
         run: |
-          mkdir Payload
+          set -euo pipefail
+          mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DriveVerse.app Payload/
-          zip -qry DriveVerse.ipa Payload
+          zip -qry "${{ steps.app_version.outputs.ipa }}" Payload
+          ls -lh "${{ steps.app_version.outputs.ipa }}"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: DriveVerse-ipa
-          path: DriveVerse.ipa
+          name: DriveVerse-${{ steps.app_version.outputs.version }}-build${{ steps.app_version.outputs.build }}
+          path: ${{ steps.app_version.outputs.ipa }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.app_version.outputs.version }}
+          IPA: ${{ steps.app_version.outputs.ipa }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --title "DriveVerse ${VERSION}" --latest
+          else
+            gh release create "$TAG" "$IPA" \
+              --title "DriveVerse ${VERSION}" \
+              --generate-notes \
+              --latest
+          fi
