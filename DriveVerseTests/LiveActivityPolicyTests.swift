@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 @testable import DriveVerse
 
 // #expect can't evaluate mutating calls inline, so results land in locals first.
@@ -83,5 +84,87 @@ import Testing
         let repeated = policy.shouldUpdate(trackKey: "a", lineIndex: 0, wordIndex: nil, isPlaying: true)
         #expect(first)
         #expect(!repeated)
+    }
+
+    @Test func contentFingerprintTriggersUpdateOnSameLine() {
+        var policy = LiveActivityUpdatePolicy()
+        // Synced lyrics arriving/swapping while lineIndex stays nil (intro).
+        let first = policy.shouldUpdate(
+            trackKey: "a", lineIndex: nil, isPlaying: true, contentKey: "♪ Song||-|"
+        )
+        let loaded = policy.shouldUpdate(
+            trackKey: "a", lineIndex: nil, isPlaying: true, contentKey: "♪ Song|first line|-|"
+        )
+        let repeated = policy.shouldUpdate(
+            trackKey: "a", lineIndex: nil, isPlaying: true, contentKey: "♪ Song|first line|-|"
+        )
+        #expect(first)
+        #expect(loaded)
+        #expect(!repeated)
+    }
+
+    @Test func seedWithContentKeySuppressesImmediateFollowUp() {
+        var policy = LiveActivityUpdatePolicy()
+        policy.seed(
+            trackKey: "a", lineIndex: 0, wordIndex: 0, isPlaying: true,
+            contentKey: "line one|line two|0|Hello world"
+        )
+        let same = policy.shouldUpdate(
+            trackKey: "a", lineIndex: 0, wordIndex: 0, isPlaying: true,
+            contentKey: "line one|line two|0|Hello world"
+        )
+        let changed = policy.shouldUpdate(
+            trackKey: "a", lineIndex: 0, wordIndex: 0, isPlaying: true,
+            contentKey: "line one|line two|1|Hello world"
+        )
+        #expect(!same)
+        #expect(changed)
+    }
+}
+
+@Suite struct LiveActivityRequestGateTests {
+    @Test func backgroundAttemptsAreNeverAllowed() {
+        let now = Date(timeIntervalSinceReferenceDate: 0)
+        var gate = LiveActivityRequestGate(baseDelay: 5, maxDelay: 20)
+        #expect(!gate.canAttempt(now: now, isForeground: false))
+        gate.recordAttempt(at: now, succeeded: false)
+        #expect(!gate.canAttempt(now: now.addingTimeInterval(600), isForeground: false))
+    }
+
+    @Test func failuresBackOffExponentiallyAndCap() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var gate = LiveActivityRequestGate(baseDelay: 5, maxDelay: 20)
+        #expect(gate.canAttempt(now: start, isForeground: true))
+
+        gate.recordAttempt(at: start, succeeded: false)
+        #expect(!gate.canAttempt(now: start.addingTimeInterval(4.9), isForeground: true))
+        #expect(gate.canAttempt(now: start.addingTimeInterval(5), isForeground: true))
+
+        let second = start.addingTimeInterval(5)
+        gate.recordAttempt(at: second, succeeded: false)
+        #expect(!gate.canAttempt(now: second.addingTimeInterval(9.9), isForeground: true))
+        #expect(gate.canAttempt(now: second.addingTimeInterval(10), isForeground: true))
+
+        let third = second.addingTimeInterval(10)
+        gate.recordAttempt(at: third, succeeded: false)
+        #expect(!gate.canAttempt(now: third.addingTimeInterval(19.9), isForeground: true))
+        // Third failure's nominal delay is 20 s, then capped there.
+        #expect(gate.canAttempt(now: third.addingTimeInterval(20), isForeground: true))
+
+        let fourth = third.addingTimeInterval(20)
+        gate.recordAttempt(at: fourth, succeeded: false)
+        #expect(!gate.canAttempt(now: fourth.addingTimeInterval(19.9), isForeground: true))
+        #expect(gate.canAttempt(now: fourth.addingTimeInterval(20), isForeground: true))
+    }
+
+    @Test func successAndResetClearBackoff() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var gate = LiveActivityRequestGate(baseDelay: 5, maxDelay: 20)
+        gate.recordAttempt(at: start, succeeded: false)
+        gate.recordAttempt(at: start, succeeded: true)
+        #expect(!gate.canAttempt(now: start.addingTimeInterval(4.9), isForeground: true))
+        #expect(gate.canAttempt(now: start.addingTimeInterval(5), isForeground: true))
+        gate.reset()
+        #expect(gate.canAttempt(now: start, isForeground: true))
     }
 }

@@ -39,6 +39,13 @@ struct NowPlayingState: Equatable {
     func isSameTrack(as other: NowPlayingState) -> Bool {
         title == other.title && artist == other.artist && source == other.source
     }
+
+    /// Stable identity shared by the SyncEngine, Live Activity controller and
+    /// its snapshot validation. Two states with the same key describe the same
+    /// logical track regardless of playback position or pause state.
+    var trackKey: String {
+        "\(title)|\(artist)|\(source.rawValue)"
+    }
 }
 
 protocol NowPlayingSource {

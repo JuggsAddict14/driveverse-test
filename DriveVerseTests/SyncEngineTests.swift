@@ -214,3 +214,42 @@ private func state(
         #expect(engine.positionSubject.value?.positionMs == 10_000)
     }
 }
+
+@Suite struct SyncEngineTrackConsistencyTests {
+    @Test func trackKeyIsStableAcrossPlaybackFlags() {
+        let playing = state(title: "Track", positionMs: 10_000)
+        #expect(playing.trackKey == playing.with(isPlaying: false).trackKey)
+        #expect(playing.trackKey != state(title: "Other", positionMs: 10_000).trackKey)
+    }
+
+    @Test func positionCarriesTheAnchorTrackKey() {
+        let old = state(title: "Old", positionMs: 10_000)
+        let new = state(title: "New", positionMs: 10_000, capturedAt: t0.addingTimeInterval(1))
+        let engine = SyncEngine(now: { t0 })
+        engine.apply(old)
+        #expect(engine.positionSubject.value?.trackKey == old.trackKey)
+
+        engine.apply(new)
+        #expect(engine.positionSubject.value?.trackKey == new.trackKey)
+        #expect(engine.positionSubject.value?.trackKey != old.trackKey)
+    }
+
+    @Test func clearingLyricsBeforeNewAnchorDropsStaleLine() {
+        // Mirrors AppModel.handle(_:) on a track change: the previous track's
+        // lines are cleared before the new anchor is applied, so no position
+        // built from old lyrics can carry the new track identity.
+        let old = state(title: "Old", positionMs: 10_000)
+        let new = state(title: "New", positionMs: 10_000, capturedAt: t0.addingTimeInterval(1))
+        let engine = SyncEngine(now: { t0 })
+        engine.setLyrics([LRCLine(timeMs: 5_000, text: "old line")])
+        engine.apply(old)
+        #expect(engine.positionSubject.value?.currentLine == "old line")
+
+        engine.setLyrics([])
+        engine.apply(new)
+        let pos = engine.positionSubject.value
+        #expect(pos?.trackKey == new.trackKey)
+        #expect(pos?.currentLine == nil)
+        #expect(pos?.words == [])
+    }
+}

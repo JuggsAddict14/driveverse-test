@@ -15,6 +15,10 @@ struct LyricsPosition: Equatable {
     /// Index into `words` for the word currently being sung.
     let activeWordIndex: Int?
     let isPlaying: Bool
+    /// Track this snapshot was computed against. Consumers that combine a
+    /// position with a separate now-playing state must reject mismatches so
+    /// a new track can never display the previous track's lyric/word snapshot.
+    let trackKey: String?
 }
 
 /// Extrapolates playback position between source reports (Spotify only polls
@@ -82,7 +86,8 @@ final class SyncEngine {
         let pos = max(0, raw - lyricOffsetMs)
         positionSubject.send(Self.position(
             atMs: pos, lines: lines,
-            durationMs: anchor.durationMs, isPlaying: anchor.isPlaying
+            durationMs: anchor.durationMs, isPlaying: anchor.isPlaying,
+            trackKey: anchor.trackKey
         ))
     }
 
@@ -115,7 +120,13 @@ final class SyncEngine {
         return lo
     }
 
-    static func position(atMs pos: Int, lines: [LRCLine], durationMs: Int?, isPlaying: Bool) -> LyricsPosition {
+    static func position(
+        atMs pos: Int,
+        lines: [LRCLine],
+        durationMs: Int?,
+        isPlaying: Bool,
+        trackKey: String? = nil
+    ) -> LyricsPosition {
         let index = lineIndex(forPositionMs: pos, in: lines)
         let currentLine = index.map { lines[$0].text }
         let nextLine: String?
@@ -149,7 +160,7 @@ final class SyncEngine {
             currentLine: currentLine, nextLine: nextLine,
             lineProgress: lineProgress, trackProgress: trackProgress,
             words: words, activeWordIndex: activeWordIndex,
-            isPlaying: isPlaying
+            isPlaying: isPlaying, trackKey: trackKey
         )
     }
 

@@ -75,6 +75,19 @@ final class AppModel: ObservableObject {
         didSet {
 #if os(iOS)
             liveActivity.holdWhilePaused = driveMode
+            if driveMode {
+                // Manual toggle: request the session placeholder immediately,
+                // before any music/lyrics are ready, while the app is still in
+                // the foreground. Backgrounding afterwards only needs updates.
+                if !liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord) {
+                    errorMessage = liveActivity.lastStartError
+                        ?? "Couldn't start the Live Activity for Drive Mode."
+                    liveActivity.holdWhilePaused = false
+                    driveMode = false
+                    syncLiveActivity()
+                    return
+                }
+            }
 #endif
             syncLiveActivity()
         }
@@ -152,6 +165,13 @@ final class AppModel: ObservableObject {
                 self?.driveMode = false
             }
         }
+        // External end/dismissal (or system policy) clears Drive Mode
+        // synchronously so an explicit start racing on the main actor cannot
+        // create a new Activity that this stale event then turns off.
+        liveActivity.onSessionLost = { [weak self] in
+            guard let self, self.driveMode else { return }
+            self.driveMode = false
+        }
 #endif
 
         // Property observers don't fire during init, so load persisted
@@ -191,6 +211,9 @@ final class AppModel: ObservableObject {
     /// detection snaps the line immediately.
     func foregroundResync() {
         guard started else { return }
+#if os(iOS)
+        liveActivity.foregroundBecameActive()
+#endif
         refreshLiveActivityFlags()
 #if DEBUG
         guard !DemoMode.isEnabled else { return }
@@ -219,8 +242,21 @@ final class AppModel: ObservableObject {
     func startDriveSession() {
 #if os(iOS)
         start()
-        liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord)
-        driveMode = true
+        if driveMode {
+            // Re-running the automation while Drive Mode is already on: make
+            // sure the session exists (beginSession is a no-op if it does).
+            if !liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord) {
+                errorMessage = liveActivity.lastStartError
+                    ?? "Couldn't start the Live Activity for Drive Mode."
+                liveActivity.holdWhilePaused = false
+                driveMode = false
+                syncLiveActivity()
+            }
+        } else {
+            // didSet requests the placeholder Activity while this
+            // LiveActivityIntent grant is still in effect.
+            driveMode = true
+        }
         foregroundResync()
 #endif
     }
@@ -346,22 +382,42 @@ final class AppModel: ObservableObject {
 
     private func handle(_ state: NowPlayingState?) {
         nowPlaying = state
-        syncEngine.apply(state)
 
         guard let state else {
             currentSignature = nil
             lyricsTask?.cancel()
+            lyricsTask = nil
             syncEngine.setLyrics([])
             lyricsState = .idle
             usingImportedLyrics = false
+            syncEngine.apply(nil)
+            syncLiveActivity()
             return
         }
 
         let signature = LyricsMatcher.signature(
             title: state.title, artist: state.artist, durationMs: state.durationMs
         )
-        if signature != currentSignature {
+        let trackChanged = signature != currentSignature
+        if trackChanged {
             currentSignature = signature
+            // Drop the previous track's timed lines BEFORE apply() ticks the
+            // new anchor, so a new track can never emit a position built from
+            // old lyrics (and Live Activity updates are guarded twice: here
+            // and by LyricsPosition.trackKey matching in the controller).
+            lyricsTask?.cancel()
+            lyricsTask = nil
+            syncEngine.setLyrics([])
+            lyricsState = .loading
+            usingImportedLyrics = false
+            // Also drop the published position immediately so a signature
+            // change that keeps the same trackKey (duration bucket change)
+            // cannot pair the new state with the previous position while the
+            // queued SyncEngine events are still in flight.
+            position = nil
+        }
+        syncEngine.apply(state)
+        if trackChanged {
             fetchLyrics(for: state)
         }
         syncLiveActivity()
@@ -401,7 +457,10 @@ final class AppModel: ObservableObject {
     /// off when leaving the car.
     private func updateKeepAlive() {
 #if os(iOS)
-        let shouldRun = driveMode
+        // Location keep-alive must never run for a Drive Mode that has no
+        // Live Activity session (failed request, disabled Live Activities, or
+        // a tile the system/user ended).
+        let shouldRun = driveMode && liveActivity.isActive
         if shouldRun && !backgroundKeeper.isRunning {
             do {
                 try backgroundKeeper.start()
@@ -409,7 +468,11 @@ final class AppModel: ObservableObject {
                 driveMode = false
                 errorMessage = "Drive Mode needs location access to stay alive in the background. Allow it for DriveVerse in Settings → Privacy → Location Services."
             }
-        } else if !shouldRun && backgroundKeeper.isRunning {
+        } else if !shouldRun {
+            // Always stop, even if the session is still waiting on the
+            // location permission prompt (isRunning is still false then);
+            // otherwise granting permission later would activate location
+            // with Drive Mode already off.
             backgroundKeeper.stop()
         }
 #endif

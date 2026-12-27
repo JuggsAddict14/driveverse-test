@@ -3,6 +3,7 @@ import Foundation
 #if os(iOS) && canImport(ActivityKit)
 import ActivityKit
 import os
+import UIKit
 
 /// Owns the lyrics Live Activity lifecycle.
 ///
@@ -28,12 +29,23 @@ final class LiveActivityController {
     private var activity: Activity<LyricsAttributes>?
     private var policy = LiveActivityUpdatePolicy()
     private var throttle = LiveActivityUpdateThrottle(minInterval: LiveActivityController.minLineUpdateInterval)
+    private var requestGate = LiveActivityRequestGate()
     private var endTask: Task<Void, Never>?
     private var stateWatcher: Task<Void, Never>?
     private var pendingTask: Task<Void, Never>?
     private var pendingContent: LyricsAttributes.ContentState?
     private var lastSentTrackKey: String?
     private var lastSentIsPlaying: Bool?
+    /// Set after the user/system ends the activity so automatic sync can't
+    /// immediately re-request it in a loop. Cleared by an explicit session
+    /// start (intent or Drive Mode toggle), a new track, or foreground entry.
+    private var autoStartSuspended = false
+    private var dismissedTrackKey: String?
+    /// Message for the UI when beginning a session is not possible.
+    private(set) var lastStartError: String?
+    /// Called synchronously on the main actor when the system ends/dismisses
+    /// the session without our request.
+    var onSessionLost: (@MainActor () -> Void)?
 
     /// Drive Mode's keep-alive only runs while an activity is actually up.
     var isActive: Bool { activity != nil }
@@ -43,13 +55,30 @@ final class LiveActivityController {
     /// period, because a fresh start would need the foreground.
     var holdWhilePaused = false
 
+    private var isForeground: Bool {
+        UIApplication.shared.applicationState == .active
+    }
+
     init() {
-        // Clean up activities orphaned by a previous app termination.
+        // Clean up activities orphaned by a previous app termination. Capture
+        // the snapshot synchronously so a session requested later (for example
+        // by StartDriveModeIntent during a background launch) can never be
+        // swept up by this delayed cleanup task.
+        let staleActivities = Activity<LyricsAttributes>.activities
+        guard !staleActivities.isEmpty else { return }
         Task {
-            for stale in Activity<LyricsAttributes>.activities {
+            for stale in staleActivities {
                 await stale.end(nil, dismissalPolicy: .immediate)
             }
         }
+    }
+
+    /// Called when the app returns to the foreground: explicit/automatic
+    /// starts are allowed again and prior backoff is cleared.
+    func foregroundBecameActive() {
+        autoStartSuspended = false
+        dismissedTrackKey = nil
+        requestGate.reset()
     }
 
     /// Single entry point, called from AppModel on every state/position change.
@@ -59,14 +88,29 @@ final class LiveActivityController {
             return
         }
 
+        let key = Self.key(for: state)
+        // A different track is a fresh session opportunity even if the user
+        // dismissed the previous tile by hand.
+        if autoStartSuspended, key != dismissedTrackKey {
+            autoStartSuspended = false
+            dismissedTrackKey = nil
+            requestGate.reset()
+        }
+        // Never pair the new track's state with the previous track's position
+        // (the position is delivered asynchronously via the main queue).
+        let matchedPosition = Self.matchingPosition(position, for: state)
+
         guard let activity else {
-            // First start needs a playing track with synced lyrics and a
-            // foregrounded app — the request throws in the background and is
-            // simply retried on a later sync (heals on foreground resync).
-            // The Start Drive Mode intent bypasses this via beginSession.
-            if state.isPlaying, hasSyncedLyrics {
-                beginSession(state: state, position: position, wordByWord: wordByWord)
-            }
+            // Automatic starts only in the foreground (Activity.request throws
+            // in the background) and only after the retry gate allows it, so a
+            // dismissed/failed session cannot turn every 500 ms tick into a
+            // failing request. The Start Drive Mode intent and the Drive Mode
+            // toggle call beginSession directly.
+            guard !autoStartSuspended,
+                  state.isPlaying,
+                  hasSyncedLyrics,
+                  requestGate.canAttempt(now: Date(), isForeground: isForeground) else { return }
+            _ = beginSession(state: state, position: matchedPosition, wordByWord: wordByWord)
             return
         }
 
@@ -76,19 +120,19 @@ final class LiveActivityController {
             scheduleEnd()
         }
 
-        let key = Self.key(for: state)
-        let wordIndex = wordByWord ? position?.activeWordIndex : nil
+        let wordIndex = wordByWord ? matchedPosition?.activeWordIndex : nil
+        let content = Self.content(state: state, position: matchedPosition, wordByWord: wordByWord)
         guard policy.shouldUpdate(
             trackKey: key,
-            lineIndex: position?.lineIndex,
+            lineIndex: matchedPosition?.lineIndex,
             wordIndex: wordIndex,
-            isPlaying: state.isPlaying
+            isPlaying: state.isPlaying,
+            contentKey: Self.fingerprint(content)
         ) else { return }
 
         let critical = key != lastSentTrackKey || state.isPlaying != lastSentIsPlaying
         lastSentTrackKey = key
         lastSentIsPlaying = state.isPlaying
-        let content = Self.content(state: state, position: position, wordByWord: wordByWord)
 
         switch throttle.decide(critical: critical, now: Date()) {
         case .sendNow:
@@ -122,45 +166,72 @@ final class LiveActivityController {
         pendingContent = nil
     }
 
-    /// Requests the session's activity. Reached two ways: from sync() once a
-    /// lyric-bearing track plays in the foreground, or from the Start Drive
-    /// Mode intent — the one background context iOS grants Activity.request
-    /// to. The intent path may run before any music plays; the placeholder
-    /// content matters because a background app can only *update* from then on.
-    func beginSession(state: NowPlayingState?, position: LyricsPosition?, wordByWord: Bool) {
-        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let content = state.map { Self.content(state: $0, position: position, wordByWord: wordByWord) }
-            ?? LyricsAttributes.ContentState(
+    /// Requests the session's activity. Reached from sync() once a lyric-
+    /// bearing track plays in the foreground, from the Start Drive Mode
+    /// intent, and from manually enabling Drive Mode — the intent path may run
+    /// before any music plays; the placeholder content matters because a
+    /// background app can only *update* from then on.
+    ///
+    /// Returns false (with `lastStartError` set) when Live Activities are
+    /// disabled or Activity.request fails.
+    @discardableResult
+    func beginSession(state: NowPlayingState?, position: LyricsPosition?, wordByWord: Bool) -> Bool {
+        guard activity == nil else { return true }
+        let now = Date()
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            requestGate.recordAttempt(at: now, succeeded: false)
+            lastStartError = "Turn on Live Activities for DriveVerse in Settings to use Drive Mode."
+            Self.log.error("Activity.request skipped: Live Activities are disabled")
+            return false
+        }
+
+        let matchedPosition = state.flatMap { Self.matchingPosition(position, for: $0) }
+        let content: LyricsAttributes.ContentState
+        if let state {
+            content = Self.content(state: state, position: matchedPosition, wordByWord: wordByWord)
+        } else {
+            content = LyricsAttributes.ContentState(
                 title: "DriveVerse", artist: "", sourceName: "",
                 currentLine: "♪ Waiting for music…", nextLine: "",
                 progress: 0, isPlaying: false,
                 words: [], activeWordIndex: nil
             )
+        }
         do {
             let requested = try Activity.request(
                 attributes: LyricsAttributes(),
                 content: ActivityContent(state: content, staleDate: nil)
             )
             activity = requested
+            autoStartSuspended = false
+            dismissedTrackKey = nil
+            requestGate.recordAttempt(at: now, succeeded: true)
+            lastStartError = nil
             watch(requested)
-            throttle.noteSent(now: Date())
+            throttle.noteSent(now: now)
             if let state {
-                lastSentTrackKey = Self.key(for: state)
+                let key = Self.key(for: state)
+                lastSentTrackKey = key
                 lastSentIsPlaying = state.isPlaying
                 policy.seed(
-                    trackKey: Self.key(for: state),
-                    lineIndex: position?.lineIndex,
-                    wordIndex: wordByWord ? position?.activeWordIndex : nil,
-                    isPlaying: state.isPlaying
+                    trackKey: key,
+                    lineIndex: matchedPosition?.lineIndex,
+                    wordIndex: wordByWord ? matchedPosition?.activeWordIndex : nil,
+                    isPlaying: state.isPlaying,
+                    contentKey: Self.fingerprint(content)
                 )
             } else {
                 lastSentTrackKey = nil
                 lastSentIsPlaying = nil
                 policy.reset()
             }
+            return true
         } catch {
+            requestGate.recordAttempt(at: now, succeeded: false)
+            lastStartError = "Couldn't start the Live Activity. Check that Live Activities are allowed for DriveVerse in Settings."
             Self.log.error("Activity.request failed: \(error.localizedDescription, privacy: .public)")
             activity = nil
+            return false
         }
     }
 
@@ -176,7 +247,13 @@ final class LiveActivityController {
                     self.activity = nil
                     self.policy.reset()
                     self.cancelPendingUpdate()
+                    self.cancelScheduledEnd()
+                    // Don't silently re-request on the next tick; wait for an
+                    // explicit start, a new track, or foreground entry.
+                    self.autoStartSuspended = true
+                    self.dismissedTrackKey = self.lastSentTrackKey
                     Self.log.warning("activity ended outside the app — background restart impossible; reopen the app or rerun the CarPlay automation")
+                    self.onSessionLost?()
                 }
             }
         }
@@ -211,11 +288,20 @@ final class LiveActivityController {
     }
 
     private static func key(for state: NowPlayingState) -> String {
-        "\(state.title)|\(state.artist)|\(state.source.rawValue)"
+        state.trackKey
+    }
+
+    /// Returns the position only when it was computed against the same track
+    /// as `state`. Prevents the async position delivery from pairing a new
+    /// track's title with the previous track's lyric/words snapshot.
+    private static func matchingPosition(_ position: LyricsPosition?, for state: NowPlayingState) -> LyricsPosition? {
+        guard let position, position.trackKey == state.trackKey else { return nil }
+        return position
     }
 
     private static func content(state: NowPlayingState, position: LyricsPosition?, wordByWord: Bool) -> LyricsAttributes.ContentState {
-        LyricsAttributes.ContentState(
+        let position = matchingPosition(position, for: state)
+        return LyricsAttributes.ContentState(
             title: state.title,
             artist: state.artist,
             sourceName: state.source.displayName,
@@ -226,6 +312,17 @@ final class LiveActivityController {
             words: wordByWord ? (position?.words ?? []) : [],
             activeWordIndex: wordByWord ? position?.activeWordIndex : nil
         )
+    }
+
+    /// Content-visible fingerprint (progress is deliberately excluded since it
+    /// is not rendered). Catches lyric reloads on the same line index, synced
+    /// lyrics arriving during a long intro, and word-by-word toggles.
+    private static func fingerprint(_ content: LyricsAttributes.ContentState) -> String {
+        var result = content.currentLine
+        result += "\u{1F}" + content.nextLine
+        result += "\u{1F}" + (content.activeWordIndex.map(String.init) ?? "-")
+        result += "\u{1F}" + content.words.joined(separator: "\u{1E}")
+        return result
     }
 }
 #endif
