@@ -75,11 +75,18 @@ final class SpotifySource: NowPlayingSource {
         request.timeoutInterval = 10
 
         do {
+            let requestStarted = Date()
             let (data, response) = try await session.data(for: request)
+            // Spotify computes progress_ms while serving the request, which is
+            // roughly mid-flight. Capturing the midpoint instead of the receipt
+            // time removes the systematic half-round-trip "lyrics are late"
+            // offset, especially on mobile data with 300–800 ms RTTs.
+            let received = Date()
+            let capturedAt = requestStarted.addingTimeInterval(received.timeIntervalSince(requestStarted) * 0.5)
             guard let http = response as? HTTPURLResponse else { return Self.idleInterval }
             switch http.statusCode {
             case 200:
-                let state = try Self.parseCurrentlyPlaying(data, capturedAt: Date())
+                let state = try Self.parseCurrentlyPlaying(data, capturedAt: capturedAt)
                 subject.send(state)
                 return state?.isPlaying == true ? activeInterval() : Self.idleInterval
             case 204: // nothing playing

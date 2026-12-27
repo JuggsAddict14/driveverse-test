@@ -57,6 +57,10 @@
 		EF2C3EC57DE5B6C669EFD9F5 /* SpotifySource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D230740C807DAFF0C3A621ED /* SpotifySource.swift */; };
 		F33E5CF3DB483E6B209F87D4 /* CoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7778707E92D6356CE39C3C67 /* CoordinatorTests.swift */; };
 		FC14F3DF93F070781BA7B1BA /* SpotifyAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A457EF455F2DAC410A89728 /* SpotifyAuth.swift */; };
+		A10000000000000000000011 /* LyricStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* LyricStyle.swift */; };
+		A10000000000000000000012 /* LyricArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* LyricArtwork.swift */; };
+		A10000000000000000000013 /* LyricComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* LyricComponents.swift */; };
+		A10000000000000000000021 /* LyricStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* LyricStyle.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -105,6 +109,9 @@
 		4BD201D0AF5AAE7D65D255FF /* DriveVerseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveVerseApp.swift; sourceTree = "<group>"; };
 		519AFBF581C59568D1BC6BCB /* LiveActivityThrottleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityThrottleTests.swift; sourceTree = "<group>"; };
 		55B7D03B3EE8D89916ED5668 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A10000000000000000000001 /* LyricStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricStyle.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 /* LyricArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricArtwork.swift; sourceTree = "<group>"; };
+		A10000000000000000000003 /* LyricComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricComponents.swift; sourceTree = "<group>"; };
 		59FA7AA57D661AB7A26BF4DF /* LiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityController.swift; sourceTree = "<group>"; };
 		61126F206FA27DEAF30E275A /* LiveActivityUpdatePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityUpdatePolicy.swift; sourceTree = "<group>"; };
 		662ADAFEA34525A5A84C4A21 /* DemoMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoMode.swift; sourceTree = "<group>"; };
@@ -345,6 +352,9 @@
 			children = (
 				483011097DC9CB9F8EBFE63F /* SourceBadge.swift */,
 				55B7D03B3EE8D89916ED5668 /* Theme.swift */,
+				A10000000000000000000001 /* LyricStyle.swift */,
+				A10000000000000000000002 /* LyricArtwork.swift */,
+				A10000000000000000000003 /* LyricComponents.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -516,6 +526,7 @@
 			files = (
 				27EE35BFA39B03A7D707CCD5 /* LyricsAttributes.swift in Sources */,
 				17DE808D5CB7D9375AA5F2FF /* LyricsLiveActivity.swift in Sources */,
+				A10000000000000000000021 /* LyricStyle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -553,6 +564,9 @@
 				42DD857A778DBF1ABFC2F3CD /* Theme.swift in Sources */,
 				418F51A61B56E64D851008DA /* TimeFormat.swift in Sources */,
 				1C6B7DDB918364888598725E /* Transliterator.swift in Sources */,
+				A10000000000000000000011 /* LyricStyle.swift in Sources */,
+				A10000000000000000000012 /* LyricArtwork.swift in Sources */,
+				A10000000000000000000013 /* LyricComponents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

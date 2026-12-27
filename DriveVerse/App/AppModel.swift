@@ -8,7 +8,7 @@ import ActivityKit
 enum LyricsDisplayState: Equatable {
     case idle       // nothing playing yet
     case loading
-    case synced([LRCLine])
+    case synced(LyricsDocument)
     case plain(String)
     case instrumental
     case notFound
@@ -29,6 +29,9 @@ final class AppModel: ObservableObject {
     static let wordByWordKey = "wordByWordHighlighting"
     static let lyricOffsetMsKey = "lyricOffsetMs"
     static let carPlayOffsetMsKey = "carPlayOffsetMs"
+    static let songOffsetsKey = "songOffsetsMs"
+    static let returnToCurrentLyricKey = "returnToCurrentLyric"
+    static let blurNonActiveLinesKey = "blurNonActiveLines"
 
     private static let log = Logger(subsystem: "com.praveetgupta.driveverse", category: "pipeline")
 
@@ -37,6 +40,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var nowPlaying: NowPlayingState?
     @Published private(set) var lyricsState: LyricsDisplayState = .idle
     @Published private(set) var position: LyricsPosition?
+    /// When `position` was received in the app; views extrapolate a smooth
+    /// render clock from it while playing (the engine still ticks at 2 Hz).
+    @Published private(set) var positionSampledAt = Date()
     @Published private(set) var appleMusicAuth: MediaAuthStatus = .unknown
     @Published private(set) var spotifyConnected = false
     @Published private(set) var spotifyNeedsReconnect = false
@@ -71,10 +77,33 @@ final class AppModel: ObservableObject {
             applyTimingOffsets()
         }
     }
+    /// Per-track offsets keyed by `LyricsMatcher.signature` (ms, positive delays).
+    @Published private(set) var songOffsetsMs: [String: Int] = [:]
+    /// Full-screen lyrics auto-return to the active line after a fling scroll.
+    @Published var returnToCurrentLyric = true {
+        didSet { UserDefaults.standard.set(returnToCurrentLyric, forKey: Self.returnToCurrentLyricKey) }
+    }
+    /// Progressive blur on non-active full-screen lyric lines.
+    @Published var blurNonActiveLines = true {
+        didSet { UserDefaults.standard.set(blurNonActiveLines, forKey: Self.blurNonActiveLinesKey) }
+    }
     @Published var driveMode = false {
         didSet {
 #if os(iOS)
             liveActivity.holdWhilePaused = driveMode
+            if driveMode {
+                // Manual toggle: request the session placeholder immediately,
+                // before any music/lyrics are ready, while the app is still in
+                // the foreground. Backgrounding afterwards only needs updates.
+                if !liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord) {
+                    errorMessage = liveActivity.lastStartError
+                        ?? "Couldn't start the Live Activity for Drive Mode."
+                    liveActivity.holdWhilePaused = false
+                    driveMode = false
+                    syncLiveActivity()
+                    return
+                }
+            }
 #endif
             syncLiveActivity()
         }
@@ -87,6 +116,78 @@ final class AppModel: ObservableObject {
             coordinator.pin = newValue
             UserDefaults.standard.set(newValue.rawValue, forKey: Self.sourcePinKey)
         }
+    }
+
+    /// Cache/override key for the current track (shared with LyricsMatcher).
+    var currentSongKey: String? {
+        guard let state = nowPlaying else { return nil }
+        return LyricsMatcher.signature(title: state.title, artist: state.artist, durationMs: state.durationMs)
+    }
+
+    /// Delay for the current song only (ms, positive = later).
+    var songOffsetMs: Int {
+        guard let key = currentSongKey else { return 0 }
+        return songOffsetsMs[key] ?? 0
+    }
+
+    /// Total effective delay: global + current song + active CarPlay delay.
+    var effectiveOffsetMs: Int {
+        lyricOffsetMs + songOffsetMs + (carPlayConnected ? carPlayOffsetMs : 0)
+    }
+
+    var adjustedSongCount: Int {
+        songOffsetsMs.values.filter { $0 != 0 }.count
+    }
+
+    func setSongOffsetMs(_ ms: Int) {
+        guard let key = currentSongKey else { return }
+        let clamped = min(3000, max(-3000, ms))
+        var copy = songOffsetsMs
+        if clamped == 0 {
+            copy.removeValue(forKey: key)
+        } else {
+            copy[key] = clamped
+        }
+        songOffsetsMs = copy
+        persistSongOffsets()
+        applyTimingOffsets()
+    }
+
+    func resetAllSongOffsets() {
+        songOffsetsMs = [:]
+        persistSongOffsets()
+        applyTimingOffsets()
+    }
+
+    private func persistSongOffsets() {
+        if let data = try? JSONEncoder().encode(songOffsetsMs) {
+            UserDefaults.standard.set(data, forKey: Self.songOffsetsKey)
+        }
+    }
+
+    /// Smooth render clock in lyric-time milliseconds (offset already applied)
+    /// for lyric/word/dot animation; extrapolates from the last 2 Hz engine
+    /// sample while playing and freezes while paused.
+    func playbackMs(at date: Date) -> Int? {
+        guard let position else { return nil }
+        guard position.isPlaying else { return position.positionMs }
+        let elapsed = max(0, Int((date.timeIntervalSince(positionSampledAt) * 1000).rounded()))
+        let raw = position.positionMs + elapsed
+        if let duration = nowPlaying?.durationMs {
+            return min(raw, duration + max(0, effectiveOffsetMs))
+        }
+        return raw
+    }
+
+    /// Smooth actual track playback position (for seek/time display; removes
+    /// the lyric timing offset so transport always reflects the source audio).
+    func trackMs(at date: Date) -> Int? {
+        guard let lyric = playbackMs(at: date) else { return nil }
+        let raw = max(0, lyric + effectiveOffsetMs)
+        if let duration = nowPlaying?.durationMs, duration > 0 {
+            return min(raw, duration)
+        }
+        return raw
     }
 
     // MARK: Pipeline
@@ -152,6 +253,13 @@ final class AppModel: ObservableObject {
                 self?.driveMode = false
             }
         }
+        // External end/dismissal (or system policy) clears Drive Mode
+        // synchronously so an explicit start racing on the main actor cannot
+        // create a new Activity that this stale event then turns off.
+        liveActivity.onSessionLost = { [weak self] in
+            guard let self, self.driveMode else { return }
+            self.driveMode = false
+        }
 #endif
 
         // Property observers don't fire during init, so load persisted
@@ -160,6 +268,16 @@ final class AppModel: ObservableObject {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: Self.wordByWordKey) != nil {
             wordByWord = defaults.bool(forKey: Self.wordByWordKey)
+        }
+        if defaults.object(forKey: Self.returnToCurrentLyricKey) != nil {
+            returnToCurrentLyric = defaults.bool(forKey: Self.returnToCurrentLyricKey)
+        }
+        if defaults.object(forKey: Self.blurNonActiveLinesKey) != nil {
+            blurNonActiveLines = defaults.bool(forKey: Self.blurNonActiveLinesKey)
+        }
+        if let data = defaults.data(forKey: Self.songOffsetsKey),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: data) {
+            songOffsetsMs = decoded
         }
         lyricOffsetMs = min(3000, max(-3000, (defaults.object(forKey: Self.lyricOffsetMsKey) as? Int) ?? 0))
         carPlayOffsetMs = min(3000, max(-3000, (defaults.object(forKey: Self.carPlayOffsetMsKey) as? Int) ?? 0))
@@ -191,6 +309,9 @@ final class AppModel: ObservableObject {
     /// detection snaps the line immediately.
     func foregroundResync() {
         guard started else { return }
+#if os(iOS)
+        liveActivity.foregroundBecameActive()
+#endif
         refreshLiveActivityFlags()
 #if DEBUG
         guard !DemoMode.isEnabled else { return }
@@ -219,8 +340,21 @@ final class AppModel: ObservableObject {
     func startDriveSession() {
 #if os(iOS)
         start()
-        liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord)
-        driveMode = true
+        if driveMode {
+            // Re-running the automation while Drive Mode is already on: make
+            // sure the session exists (beginSession is a no-op if it does).
+            if !liveActivity.beginSession(state: nowPlaying, position: position, wordByWord: wordByWord) {
+                errorMessage = liveActivity.lastStartError
+                    ?? "Couldn't start the Live Activity for Drive Mode."
+                liveActivity.holdWhilePaused = false
+                driveMode = false
+                syncLiveActivity()
+            }
+        } else {
+            // didSet requests the placeholder Activity while this
+            // LiveActivityIntent grant is still in effect.
+            driveMode = true
+        }
         foregroundResync()
 #endif
     }
@@ -307,6 +441,7 @@ final class AppModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] position in
                 self?.position = position
+                if position != nil { self?.positionSampledAt = Date() }
                 self?.syncLiveActivity()
             }
             .store(in: &cancellables)
@@ -346,22 +481,45 @@ final class AppModel: ObservableObject {
 
     private func handle(_ state: NowPlayingState?) {
         nowPlaying = state
-        syncEngine.apply(state)
+        // Apply the new track's per-song offset before the engine ticks. No
+        // tick here: handle() itself calls setLyrics/apply below.
+        syncEngine.lyricOffsetMs = effectiveOffsetMs
 
         guard let state else {
             currentSignature = nil
             lyricsTask?.cancel()
+            lyricsTask = nil
             syncEngine.setLyrics([])
             lyricsState = .idle
             usingImportedLyrics = false
+            syncEngine.apply(nil)
+            syncLiveActivity()
             return
         }
 
         let signature = LyricsMatcher.signature(
             title: state.title, artist: state.artist, durationMs: state.durationMs
         )
-        if signature != currentSignature {
+        let trackChanged = signature != currentSignature
+        if trackChanged {
             currentSignature = signature
+            // Drop the previous track's timed lines BEFORE apply() ticks the
+            // new anchor, so a new track can never emit a position built from
+            // old lyrics (and Live Activity updates are guarded twice: here
+            // and by LyricsPosition.trackKey matching in the controller).
+            lyricsTask?.cancel()
+            lyricsTask = nil
+            syncEngine.setLyrics([])
+            lyricsState = .loading
+            usingImportedLyrics = false
+            // Also drop the published position immediately so a signature
+            // change that keeps the same trackKey (duration bucket change)
+            // cannot pair the new state with the previous position while the
+            // queued SyncEngine events are still in flight.
+            position = nil
+        }
+        syncEngine.apply(state)
+        if trackChanged {
             fetchLyrics(for: state)
         }
         syncLiveActivity()
@@ -387,8 +545,7 @@ final class AppModel: ObservableObject {
     /// Recomputes the lyric offset whenever a timing preference or CarPlay's
     /// route changes, and immediately repositions the current line.
     private func applyTimingOffsets() {
-        let combined = lyricOffsetMs + (carPlayConnected ? carPlayOffsetMs : 0)
-        syncEngine.lyricOffsetMs = combined
+        syncEngine.lyricOffsetMs = effectiveOffsetMs
         syncEngine.tick()
     }
 
@@ -401,7 +558,10 @@ final class AppModel: ObservableObject {
     /// off when leaving the car.
     private func updateKeepAlive() {
 #if os(iOS)
-        let shouldRun = driveMode
+        // Location keep-alive must never run for a Drive Mode that has no
+        // Live Activity session (failed request, disabled Live Activities, or
+        // a tile the system/user ended).
+        let shouldRun = driveMode && liveActivity.isActive
         if shouldRun && !backgroundKeeper.isRunning {
             do {
                 try backgroundKeeper.start()
@@ -409,7 +569,11 @@ final class AppModel: ObservableObject {
                 driveMode = false
                 errorMessage = "Drive Mode needs location access to stay alive in the background. Allow it for DriveVerse in Settings → Privacy → Location Services."
             }
-        } else if !shouldRun && backgroundKeeper.isRunning {
+        } else if !shouldRun {
+            // Always stop, even if the session is still waiting on the
+            // location permission prompt (isRunning is still false then);
+            // otherwise granting permission later would activate location
+            // with Drive Mode already off.
             backgroundKeeper.stop()
         }
 #endif
@@ -423,11 +587,11 @@ final class AppModel: ObservableObject {
 
 #if DEBUG
         if DemoMode.isEnabled {
-            let lines = LRCParser.parse(DemoMode.lrc).map {
-                LRCLine(timeMs: $0.timeMs, text: Transliterator.latinized($0.text))
+            if let doc = RichLyricsParser.parseLRC(DemoMode.lrc, fallbackArtist: "DriveVerse Demo") {
+                applyDocument(doc)
+            } else {
+                lyricsState = .notFound
             }
-            lyricsState = .synced(lines)
-            syncEngine.setLyrics(lines)
             return
         }
 #endif
@@ -455,23 +619,26 @@ final class AppModel: ObservableObject {
     private func applyLyrics(_ result: LyricsFetchResult) {
         switch result {
         case .synced(let raw):
-            let lines = latinized(LRCParser.parse(raw))
-            if lines.isEmpty {
+            guard let doc = RichLyricsParser.parseLRC(raw, fallbackArtist: nowPlaying?.artist) else {
                 syncEngine.setLyrics([])
                 lyricsState = .notFound
-            } else {
-                lyricsState = .synced(lines)
-                syncEngine.setLyrics(lines)
+                return
             }
+            applyDocument(doc)
+        case .lrcx(let raw):
+            guard let doc = RichLyricsParser.parseLRCX(raw, fallbackArtist: nowPlaying?.artist) else {
+                syncEngine.setLyrics([])
+                lyricsState = .notFound
+                return
+            }
+            applyDocument(doc)
         case .ttml(let raw):
-            let lines = latinized(TTMLParser.parse(raw))
-            if lines.isEmpty {
+            guard let doc = RichLyricsParser.parseTTML(raw, fallbackArtist: nowPlaying?.artist) else {
                 syncEngine.setLyrics([])
                 lyricsState = .notFound
-            } else {
-                lyricsState = .synced(lines)
-                syncEngine.setLyrics(lines)
+                return
             }
+            applyDocument(doc)
         case .plain(let text):
             // Drop any previous track's synced lines so the Live Activity
             // doesn't keep showing timed lyrics that no longer match the UI.
@@ -486,39 +653,99 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Romanizes timed lines while keeping each word's timestamp. Untimed
-    /// lines pass through the whole-line transform as before.
-    private func latinized(_ lines: [LRCLine]) -> [LRCLine] {
-        lines.map { line in
-            guard !line.words.isEmpty else {
-                return LRCLine(
-                    timeMs: line.timeMs,
-                    text: Transliterator.latinized(line.text),
-                    endMs: line.endMs
-                )
+    private func applyDocument(_ document: LyricsDocument) {
+        let doc = latinized(document)
+        guard !doc.events.isEmpty else {
+            syncEngine.setLyrics([])
+            lyricsState = .notFound
+            return
+        }
+        lyricsState = .synced(doc)
+        syncEngine.setLyrics(doc.events)
+    }
+
+    private func latinized(_ document: LyricsDocument) -> LyricsDocument {
+        LyricsDocument(
+            events: document.events.map(latinizedLine),
+            writers: document.writers,
+            format: document.format,
+            durationMs: document.durationMs
+        )
+    }
+
+    private func latinizedLine(_ line: LRCLine) -> LRCLine {
+        if line.kind == .instrumental {
+            return line
+        }
+        let words = line.words.isEmpty ? [] : latinizedWords(line.words)
+        let background: LyricBackground? = line.background.map { bg in
+            let bgWords = bg.words.isEmpty ? [] : latinizedWords(bg.words)
+            let bgText: String
+            if bgWords.isEmpty {
+                bgText = Transliterator.latinized(bg.text)
+            } else {
+                bgText = Self.joinWords(bgWords.map(\.text))
             }
-            let timedWords = line.words.enumerated().map { index, word -> LRCWord in
-                let original = word.text
-                var text = Transliterator.latinized(original)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let next = index + 1 < line.words.count ? line.words[index + 1].text : ""
-                if let nextFirst = next.first, !nextFirst.isWhitespace,
-                   !",.!?;:%)]}…，。！？；：、）」』】》".contains(nextFirst) {
-                    let last = original.last ?? " "
-                    let separated = original.last?.isWhitespace == true
-                        || LyricTokenizer.isCJK(last)
-                        || LyricTokenizer.isCJK(nextFirst)
-                        || LyricTokenizer.needsSpace(between: last, and: nextFirst)
-                    if separated && !text.isEmpty { text += " " }
-                }
-                return LRCWord(timeMs: word.timeMs, text: text)
-            }
-            return LRCLine(
-                timeMs: line.timeMs,
-                text: timedWords.map(\.text).joined(),
-                words: timedWords,
-                endMs: line.endMs
+            return LyricBackground(
+                text: bgText, words: bgWords,
+                startMs: bg.startMs, endMs: bg.endMs
             )
         }
+        let text: String
+        if words.isEmpty {
+            text = Transliterator.latinized(line.text)
+        } else {
+            text = Self.joinWords(words.map(\.text))
+        }
+        return LRCLine(
+            timeMs: line.timeMs, text: text, words: words,
+            endMs: line.endMs, kind: line.kind,
+            background: background, side: line.side, duet: line.duet
+        )
+    }
+
+    private func latinizedWords(_ words: [LRCWord]) -> [LRCWord] {
+        let rich = words.allSatisfy { word in
+            !word.text.hasPrefix(" ") && !word.text.hasSuffix(" ")
+        }
+        return words.enumerated().map { index, word -> LRCWord in
+            let original = word.text
+            var text = Transliterator.latinized(original)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if rich {
+                // Rich timed words are stored trimmed; spacing is rendered by
+                // the karaoke views, so keep them trimmed here too.
+                return LRCWord(timeMs: word.timeMs, text: text, endMs: word.endMs)
+            }
+            let next = index + 1 < words.count ? words[index + 1].text : ""
+            if let nextFirst = next.first, !nextFirst.isWhitespace,
+               !",.!?;:%)]}…，。！？；：、）」』】》".contains(nextFirst) {
+                let last = original.last ?? " "
+                let separated = original.last?.isWhitespace == true
+                    || LyricTokenizer.isCJK(last)
+                    || LyricTokenizer.isCJK(nextFirst)
+                    || LyricTokenizer.needsSpace(between: last, and: nextFirst)
+                if separated && !text.isEmpty { text += " " }
+            }
+            return LRCWord(timeMs: word.timeMs, text: text, endMs: word.endMs)
+        }
+    }
+
+    /// Joins trimmed word tokens for display: spaces between words, none before
+    /// punctuation.
+    static func joinWords(_ words: [String]) -> String {
+        var result = ""
+        for word in words {
+            if result.isEmpty {
+                result = word
+                continue
+            }
+            if let first = word.first, ",.!?;:%)]}…，。！？；：、）」』】》".contains(first) {
+                result += word
+            } else {
+                result += " " + word
+            }
+        }
+        return result
     }
 }
