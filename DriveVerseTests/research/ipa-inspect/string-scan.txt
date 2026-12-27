@@ -1,0 +1,158 @@
+﻿=== ipa-inspect\extracted\Payload\DriveVerse.app\AppIcon60x60@2x.png (6288 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\AppIcon76x76@2x~ipad.png (8400 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Assets.car (603960 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\DriveVerse (1410032 bytes) ===
+URLS:
+  driveverse://callback
+  https://accounts.spotify.com/api/token
+  https://accounts.spotify.com/authorize
+  https://api.spotify.com/v1/me/player/currently-playing
+  https://github.com/praveetgupta/driveverse
+  https://lrclib.net
+DOMAINS:
+  accounts.spotify.com
+  api.spotify.com
+  github.com
+  lrclib.net
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Info.plist (2203 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Metadata.appintents\extract.actionsdata (3355 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  com.apple.link
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Metadata.appintents\nlu\9552145d272cded6bada42f91f0ac9ec.version (1 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Metadata.appintents\nlu\nlu.lzfse (2197 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Metadata.appintents\root.ssu.yaml (1139 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Metadata.appintents\version.json (51 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\PkgInfo (8 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\PlugIns\DriveVerseWidgets.appex\DriveVerseWidgets (261024 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\PlugIns\DriveVerseWidgets.appex\Info.plist (961 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Secrets.example.plist (89 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
+=== ipa-inspect\extracted\Payload\DriveVerse.app\Secrets.plist (99 bytes) ===
+URLS:
+  (none)
+DOMAINS:
+  (none)
+IPV4:
+  (none)
+SUSPICIOUS KEYWORDS:
+  (none)
+
