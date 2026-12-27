@@ -955,7 +955,7 @@ enum RichLyricsParser {
         private var divStack: [DivState] = []
         private var paragraph: ParagraphState?
         private var writerBuffer: String?
-        private var writerTexts: [String] = []
+        var writerTexts: [String] = []
         private let writerNames = RichLyricsParser.ttmlWriterNames
 
         private static func localName(_ name: String) -> String {
@@ -1040,6 +1040,16 @@ enum RichLyricsParser {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
+            appendCharacters(string)
+        }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            if let string = String(data: CDATABlock, encoding: .utf8) {
+                appendCharacters(string)
+            }
+        }
+
+        private func appendCharacters(_ string: String) {
             if writerBuffer != nil { writerBuffer! += string }
             guard paragraph != nil else { return }
             paragraph!.rawText += string
@@ -1052,12 +1062,6 @@ enum RichLyricsParser {
                 }
             } else if string.contains(where: { !$0.isWhitespace }) {
                 paragraph!.outsideText = true
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-            if let string = String(data: CDATABlock, encoding: .utf8) {
-                parser(parser, foundCharacters: string)
             }
         }
 
