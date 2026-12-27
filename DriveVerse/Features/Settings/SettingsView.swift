@@ -27,7 +27,16 @@ struct SettingsView: View {
             } header: {
                 Text("Lyrics appearance")
             } footer: {
-                Text("Highlights each word as it's sung in the full-screen lyrics, the Home card, and the Live Activity (including CarPlay). Uses real word timings from enhanced LRC or imported TTML; plain LRC lines are paced proportionally. Word-level updates refresh the Live Activity more often.")
+                Text("Smooth per-word fill in full-screen lyrics and the Home card. Background vocals show on their own smaller, timed line when the file includes them.")
+            }
+
+            Section {
+                Toggle("Return to current lyric", isOn: returnToCurrentLyricBinding)
+                    .tint(Night.violet)
+            } header: {
+                Text("Full-screen lyrics")
+            } footer: {
+                Text("When on, scrolling elsewhere in the full-screen lyrics glides back to the current active line after 5 seconds without touch or scroll activity. When off, the lyrics stay where you scrolled. Playback controls still hide after 5 seconds.")
             }
 
             Section {
@@ -49,6 +58,19 @@ struct SettingsView: View {
                     .foregroundStyle(model.carPlayConnected ? Color.green : Color.white.opacity(0.6))
                     .font(.subheadline)
                 }
+                LabeledContent("Per-song timing") {
+                    Text(model.adjustedSongCount == 0
+                         ? "None"
+                         : "\(model.adjustedSongCount) song\(model.adjustedSongCount == 1 ? "" : "s") adjusted")
+                        .foregroundStyle(model.adjustedSongCount == 0 ? Color.secondary : Night.softViolet)
+                        .fontWeight(model.adjustedSongCount == 0 ? .regular : .semibold)
+                        .monospacedDigit()
+                }
+                if model.adjustedSongCount > 0 {
+                    Button("Reset all per-song timing", role: .destructive) {
+                        model.resetAllSongOffsets()
+                    }
+                }
                 if model.lyricOffsetMs != 0 || model.carPlayOffsetMs != 0 {
                     Button("Reset timing") {
                         model.lyricOffsetMs = 0
@@ -58,7 +80,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sync timing")
             } footer: {
-                Text("Positive values show lyrics later. Use “Lyrics delay” to correct the overall timing, and “Extra CarPlay delay” for the lag of wireless CarPlay audio. The CarPlay delay is added only while the car's audio route is connected, so phone and AirPods playback stay untouched.")
+                Text("“Lyrics delay” shifts every song. Adjust a single song from the timer button in the full-screen lyrics view; it is added to the global delay. Positive values show lyrics later. “Extra CarPlay delay” is added only while the car's audio route is connected, so phone and AirPods playback stay untouched.")
             }
 
             Section {
@@ -101,7 +123,7 @@ struct SettingsView: View {
             } header: {
                 Text("Lyrics")
             } footer: {
-                Text("Lyrics come from LRCLIB and are cached on this device for at most 30 days. Imported .lrc, .ttml and .txt files override LRCLIB for that track, are stored separately on this device, and are not removed by clearing the cache. Import or remove a file from the ••• menu on the full-screen lyrics view.")
+                Text("Lyrics come from LRCLIB and are cached on this device for at most 30 days. Imported .lrc, .lrcx, .ttml and .txt files override LRCLIB for that track, are stored separately on this device, and are not removed by clearing the cache. Import or remove a file from the ••• menu on the full-screen lyrics view.")
             }
 
             Section {
@@ -147,6 +169,10 @@ struct SettingsView: View {
 
     private var wordByWordBinding: Binding<Bool> {
         Binding(get: { model.wordByWord }, set: { model.wordByWord = $0 })
+    }
+
+    private var returnToCurrentLyricBinding: Binding<Bool> {
+        Binding(get: { model.returnToCurrentLyric }, set: { model.returnToCurrentLyric = $0 })
     }
 
     private var lyricDelayBinding: Binding<Double> {

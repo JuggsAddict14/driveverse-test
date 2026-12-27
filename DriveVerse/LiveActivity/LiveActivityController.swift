@@ -36,6 +36,7 @@ final class LiveActivityController {
     private var pendingContent: LyricsAttributes.ContentState?
     private var lastSentTrackKey: String?
     private var lastSentIsPlaying: Bool?
+    private var lastSentLineIndex: Int?
     /// Set after the user/system ends the activity so automatic sync can't
     /// immediately re-request it in a loop. Cleared by an explicit session
     /// start (intent or Drive Mode toggle), a new track, or foreground entry.
@@ -121,7 +122,14 @@ final class LiveActivityController {
         }
 
         let wordIndex = wordByWord ? matchedPosition?.activeWordIndex : nil
-        let content = Self.content(state: state, position: matchedPosition, wordByWord: wordByWord)
+        let direction: Int = {
+            guard let old = lastSentLineIndex, let new = matchedPosition?.lineIndex else { return 1 }
+            return new < old ? -1 : 1
+        }()
+        let content = Self.content(
+            state: state, position: matchedPosition,
+            wordByWord: wordByWord, lineDirection: direction
+        )
         guard policy.shouldUpdate(
             trackKey: key,
             lineIndex: matchedPosition?.lineIndex,
@@ -133,6 +141,7 @@ final class LiveActivityController {
         let critical = key != lastSentTrackKey || state.isPlaying != lastSentIsPlaying
         lastSentTrackKey = key
         lastSentIsPlaying = state.isPlaying
+        lastSentLineIndex = matchedPosition?.lineIndex
 
         switch throttle.decide(critical: critical, now: Date()) {
         case .sendNow:
@@ -188,13 +197,14 @@ final class LiveActivityController {
         let matchedPosition = state.flatMap { Self.matchingPosition(position, for: $0) }
         let content: LyricsAttributes.ContentState
         if let state {
-            content = Self.content(state: state, position: matchedPosition, wordByWord: wordByWord)
+            content = Self.content(state: state, position: matchedPosition, wordByWord: wordByWord, lineDirection: 1)
         } else {
             content = LyricsAttributes.ContentState(
                 title: "DriveVerse", artist: "", sourceName: "",
                 currentLine: "♪ Waiting for music…", nextLine: "",
                 progress: 0, isPlaying: false,
-                words: [], activeWordIndex: nil
+                words: [], activeWordIndex: nil,
+                compactLine: "♪ Waiting for music…"
             )
         }
         do {
@@ -213,6 +223,7 @@ final class LiveActivityController {
                 let key = Self.key(for: state)
                 lastSentTrackKey = key
                 lastSentIsPlaying = state.isPlaying
+                lastSentLineIndex = matchedPosition?.lineIndex
                 policy.seed(
                     trackKey: key,
                     lineIndex: matchedPosition?.lineIndex,
@@ -223,6 +234,7 @@ final class LiveActivityController {
             } else {
                 lastSentTrackKey = nil
                 lastSentIsPlaying = nil
+                lastSentLineIndex = nil
                 policy.reset()
             }
             return true
@@ -267,6 +279,7 @@ final class LiveActivityController {
         cancelPendingUpdate()
         guard let activity else { return }
         self.activity = nil
+        lastSentLineIndex = nil
         policy.reset()
         await activity.end(nil, dismissalPolicy: .immediate)
     }
@@ -299,29 +312,123 @@ final class LiveActivityController {
         return position
     }
 
-    private static func content(state: NowPlayingState, position: LyricsPosition?, wordByWord: Bool) -> LyricsAttributes.ContentState {
+    private static func content(
+        state: NowPlayingState,
+        position: LyricsPosition?,
+        wordByWord: Bool,
+        lineDirection: Int
+    ) -> LyricsAttributes.ContentState {
         let position = matchingPosition(position, for: state)
+        let currentLine = position?.currentLine ?? "♪ \(state.title)"
+        let compact = compactData(line: currentLine, position: position)
         return LyricsAttributes.ContentState(
             title: state.title,
             artist: state.artist,
             sourceName: state.source.displayName,
-            currentLine: position?.currentLine ?? "♪ \(state.title)",
+            currentLine: currentLine,
             nextLine: position?.nextLine ?? "",
             progress: position?.trackProgress ?? 0,
             isPlaying: state.isPlaying,
             words: wordByWord ? (position?.words ?? []) : [],
-            activeWordIndex: wordByWord ? position?.activeWordIndex : nil
+            activeWordIndex: wordByWord ? position?.activeWordIndex : nil,
+            isInstrumental: position?.isInstrumental ?? false,
+            currentLineRight: position?.lineSide == .right,
+            currentDuet: position?.lineDuet ?? false,
+            nextLineRight: position?.nextLineSide == .right,
+            nextLineDuet: position?.nextLineDuet ?? false,
+            backgroundText: position?.backgroundText,
+            lineIndex: position?.lineIndex,
+            lineDirection: lineDirection,
+            compactLine: compact.line,
+            compactWordStarts: compact.starts,
+            compactWordEnds: compact.ends,
+            compactActiveWordIndex: compact.activeIndex,
+            compactWordProgress: compact.wordProgress,
+            compactLineProgress: compact.lineProgress,
+            compactHasWords: compact.hasWords
         )
     }
 
-    /// Content-visible fingerprint (progress is deliberately excluded since it
-    /// is not rendered). Catches lyric reloads on the same line index, synced
-    /// lyrics arriving during a long intro, and word-by-word toggles.
+    private static func compactData(
+        line: String,
+        position: LyricsPosition?
+    ) -> (line: String, starts: [Double], ends: [Double], activeIndex: Int?, wordProgress: Double, lineProgress: Double, hasWords: Bool) {
+        if position?.isInstrumental == true {
+            return ("• • •", [], [], nil, 0, 0, false)
+        }
+        let timings = position?.wordTimings ?? []
+        guard !timings.isEmpty else {
+            return (line, [], [], nil, 0, 0, false)
+        }
+        let chars = Array(line)
+        let n = max(1, chars.count)
+        var starts: [Double] = []
+        var ends: [Double] = []
+        var cursor = 0
+        for timing in timings {
+            let token = Array(timing.text)
+            var found: Int?
+            if !token.isEmpty, cursor <= chars.count - token.count {
+                var i = cursor
+                while i <= chars.count - token.count {
+                    if Array(chars[i..<(i + token.count)]) == token {
+                        found = i
+                        break
+                    }
+                    i += 1
+                }
+            }
+            let startIndex = found ?? min(cursor, chars.count)
+            let endIndex = min(chars.count, startIndex + max(1, token.count))
+            starts.append(Double(startIndex) / Double(n))
+            ends.append(Double(endIndex) / Double(n))
+            cursor = endIndex
+        }
+        let posMs = position?.positionMs ?? 0
+        var active: Int?
+        for (i, word) in timings.enumerated() where word.timeMs <= posMs {
+            active = i
+        }
+        if active == nil { active = 0 }
+        var wordProgress = 0.0
+        if let idx = active, idx < timings.count {
+            let word = timings[idx]
+            let start = Double(word.timeMs)
+            let end = Double(max(word.timeMs + 10, word.endMs ?? (word.timeMs + 50)))
+            wordProgress = min(1, max(0, (Double(posMs) - start) / max(1, end - start)))
+        }
+        let firstStart = timings.first?.timeMs ?? 0
+        let lastEnd = timings.last?.endMs ?? position?.lineEndMs ?? firstStart
+        var lineProgress = 0.0
+        if lastEnd > firstStart {
+            lineProgress = min(1, max(0, Double(posMs - firstStart) / Double(lastEnd - firstStart)))
+        } else if posMs >= lastEnd {
+            lineProgress = 1
+        }
+        return (line, starts, ends, active, wordProgress, lineProgress, true)
+    }
+
+    /// Content-visible fingerprint (track progress is deliberately excluded
+    /// since the system renders the progress bar itself). Catches lyric
+    /// reloads, line changes, background vocals, duet sides and compact-crawl
+    /// word/progress steps.
     private static func fingerprint(_ content: LyricsAttributes.ContentState) -> String {
         var result = content.currentLine
         result += "\u{1F}" + content.nextLine
         result += "\u{1F}" + (content.activeWordIndex.map(String.init) ?? "-")
         result += "\u{1F}" + content.words.joined(separator: "\u{1E}")
+        result += "\u{1F}" + (content.lineIndex.map(String.init) ?? "-")
+        result += "\u{1F}" + (content.isInstrumental ? "1" : "0")
+        result += "\u{1F}" + (content.currentLineRight ? "R" : "L")
+        result += "\u{1F}" + (content.currentDuet ? "D" : "-")
+        result += "\u{1F}" + (content.nextLineRight ? "R" : "L")
+        result += "\u{1F}" + (content.nextLineDuet ? "D" : "-")
+        result += "\u{1F}" + (content.backgroundText ?? "")
+        result += "\u{1F}" + content.compactLine
+        result += "\u{1F}" + (content.compactActiveWordIndex.map(String.init) ?? "-")
+        result += "\u{1F}" + String(Int((content.compactLineProgress * 20).rounded()))
+        result += "\u{1F}" + String(Int((content.compactWordProgress * 10).rounded()))
+        result += "\u{1F}" + content.compactWordStarts.map { String(format: "%.2f", $0) }.joined(separator: ",")
         return result
     }
 }

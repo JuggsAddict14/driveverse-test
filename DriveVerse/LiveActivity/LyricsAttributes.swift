@@ -27,6 +27,77 @@ struct LyricsAttributes: ActivityAttributes {
         var words: [String]
         /// Index into `words` currently being sung, if any.
         var activeWordIndex: Int?
+        // 1.3.0 Immersive Lyrics fields.
+        var isInstrumental: Bool
+        var currentLineRight: Bool
+        var currentDuet: Bool
+        var nextLineRight: Bool
+        var nextLineDuet: Bool
+        var backgroundText: String?
+        /// Event index in the parsed lyric timeline (drives rolodex identity).
+        var lineIndex: Int?
+        /// +1 next line (upward rolodex), -1 previous line (downward rolodex).
+        var lineDirection: Int
+        // Compact-leading horizontal crawl data.
+        var compactLine: String
+        var compactWordStarts: [Double]
+        var compactWordEnds: [Double]
+        var compactActiveWordIndex: Int?
+        var compactWordProgress: Double
+        var compactLineProgress: Double
+        var compactHasWords: Bool
+
+        init(
+            title: String = "",
+            artist: String = "",
+            sourceName: String = "",
+            currentLine: String = "",
+            nextLine: String = "",
+            progress: Double = 0,
+            isPlaying: Bool = false,
+            words: [String] = [],
+            activeWordIndex: Int? = nil,
+            isInstrumental: Bool = false,
+            currentLineRight: Bool = false,
+            currentDuet: Bool = false,
+            nextLineRight: Bool = false,
+            nextLineDuet: Bool = false,
+            backgroundText: String? = nil,
+            lineIndex: Int? = nil,
+            lineDirection: Int = 1,
+            compactLine: String = "",
+            compactWordStarts: [Double] = [],
+            compactWordEnds: [Double] = [],
+            compactActiveWordIndex: Int? = nil,
+            compactWordProgress: Double = 0,
+            compactLineProgress: Double = 0,
+            compactHasWords: Bool = false
+        ) {
+            self.title = title
+            self.artist = artist
+            self.sourceName = sourceName
+            self.currentLine = currentLine
+            self.nextLine = nextLine
+            self.progress = progress
+            self.isPlaying = isPlaying
+            self.words = words
+            self.activeWordIndex = activeWordIndex
+            self.isInstrumental = isInstrumental
+            self.currentLineRight = currentLineRight
+            self.currentDuet = currentDuet
+            self.nextLineRight = nextLineRight
+            self.nextLineDuet = nextLineDuet
+            self.backgroundText = backgroundText
+            self.lineIndex = lineIndex
+            self.lineDirection = lineDirection
+            self.compactLine = compactLine
+            self.compactWordStarts = compactWordStarts
+            self.compactWordEnds = compactWordEnds
+            self.compactActiveWordIndex = compactActiveWordIndex
+            self.compactWordProgress = compactWordProgress
+            self.compactLineProgress = compactLineProgress
+            self.compactHasWords = compactHasWords
+        }
     }
 }
 #endif
