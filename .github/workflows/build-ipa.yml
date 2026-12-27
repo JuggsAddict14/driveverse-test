@@ -16,7 +16,9 @@ concurrency:
 jobs:
   ipa:
     name: Build unsigned IPA
-    runs-on: macos-15
+    # macos-15 (arm64) shares a heavily constrained pool and can sit queued
+    # until the 15-minute limit. macos-15-intel is a separate, free public pool.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 
