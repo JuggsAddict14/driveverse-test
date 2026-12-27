@@ -80,7 +80,7 @@ jobs:
           ls -lh "${{ steps.app_version.outputs.ipa }}"
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: DriveVerse-${{ steps.app_version.outputs.version }}-build${{ steps.app_version.outputs.build }}
           path: ${{ steps.app_version.outputs.ipa }}
