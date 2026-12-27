@@ -253,3 +253,88 @@ private func state(
         #expect(pos?.words == [])
     }
 }
+
+@Suite struct SyncEngineRichPositionTests {
+    @Test func instrumentalEventReportsDotsAndNextLyric() {
+        let lines = [
+            LRCLine(timeMs: 5_000, text: "one"),
+            LRCLine(timeMs: 10_000, text: "", endMs: 15_000, kind: .instrumental),
+            LRCLine(timeMs: 15_000, text: "two"),
+        ]
+        let pos = SyncEngine.position(
+            atMs: 12_000, lines: lines, durationMs: 60_000,
+            isPlaying: true, trackKey: "track"
+        )
+        #expect(pos.lineIndex == 1)
+        #expect(pos.isInstrumental)
+        #expect(pos.currentLine == nil)
+        #expect(pos.nextLine == "two")
+        #expect(pos.nextLineIndex == 2)
+        #expect(pos.nextLineTimeMs == 15_000)
+        #expect(abs(pos.instrumentalProgress - 0.4) < 0.001)
+        #expect(pos.wordTimings.isEmpty)
+        #expect(pos.words.isEmpty)
+    }
+
+    @Test func estimatedWordTimingsCoverTheLine() {
+        let lines = [LRCLine(timeMs: 10_000, text: "Hello world", endMs: 14_000)]
+        let pos = SyncEngine.position(
+            atMs: 12_000, lines: lines, durationMs: 60_000, isPlaying: true
+        )
+        #expect(pos.words == ["Hello ", "world"])
+        #expect(pos.wordTimings.map(\.text) == ["Hello ", "world"])
+        #expect(pos.wordTimings.map(\.timeMs) == [10_000, 12_000])
+        #expect(pos.wordTimings.compactMap(\.endMs) == [12_000, 14_000])
+        #expect(pos.lineStartMs == 10_000)
+        #expect(pos.lineEndMs == 14_000)
+    }
+
+    @Test func backgroundTimingsAndDuetFlagsPassThrough() {
+        let bg = LyricBackground(text: "(oh yeah)", words: [], startMs: 11_000, endMs: 13_000)
+        let lines = [
+            LRCLine(
+                timeMs: 10_000, text: "Hello world",
+                words: [
+                    LRCWord(timeMs: 10_000, text: "Hello"),
+                    LRCWord(timeMs: 11_000, text: "world"),
+                ],
+                endMs: 14_000, background: bg, side: .right, duet: true
+            ),
+            LRCLine(timeMs: 14_000, text: "Next", side: .left, duet: true),
+        ]
+        let pos = SyncEngine.position(
+            atMs: 12_000, lines: lines, durationMs: 60_000, isPlaying: true
+        )
+        #expect(pos.lineSide == .right)
+        #expect(pos.lineDuet)
+        #expect(pos.nextLineSide == .left)
+        #expect(pos.nextLineDuet)
+        #expect(pos.nextLineIndex == 1)
+        #expect(pos.backgroundText == "(oh yeah)")
+        #expect(pos.backgroundWords == ["(oh", "yeah)"])
+        #expect(pos.backgroundWordTimings.map(\.text) == ["(oh", "yeah)"])
+        #expect(pos.activeBackgroundWordIndex == 1)
+        #expect(pos.wordTimings.map(\.text) == ["Hello", "world"])
+        #expect(pos.wordTimings.compactMap(\.endMs) == [11_000, 14_000])
+    }
+
+    @Test func lineOnlyLyricsSkipInstrumentalGapsWhenFindingNextLine() {
+        // Position inside the gap after "one": current event is instrumental,
+        // and the next lyric is "two" even though the raw next index is itself.
+        let lines = [
+            LRCLine(timeMs: 1_000, text: "one", endMs: 5_000),
+            LRCLine(timeMs: 5_000, text: "", endMs: 12_000, kind: .instrumental),
+            LRCLine(timeMs: 12_000, text: "two", endMs: 16_000),
+            LRCLine(timeMs: 16_000, text: "", endMs: 20_000, kind: .instrumental),
+        ]
+        let pos = SyncEngine.position(
+            atMs: 18_000, lines: lines, durationMs: 40_000, isPlaying: false
+        )
+        #expect(pos.lineIndex == 3)
+        #expect(pos.isInstrumental)
+        #expect(pos.currentLine == nil)
+        #expect(pos.nextLine == nil)
+        #expect(pos.nextLineIndex == nil)
+        #expect(pos.wordTimings.isEmpty)
+    }
+}

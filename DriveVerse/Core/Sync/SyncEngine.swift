@@ -3,6 +3,7 @@ import Combine
 
 struct LyricsPosition: Equatable {
     let positionMs: Int
+    /// Index into the full event timeline (lyrics + instrumental gaps).
     let lineIndex: Int?
     let currentLine: String?
     let nextLine: String?
@@ -19,6 +20,23 @@ struct LyricsPosition: Equatable {
     /// position with a separate now-playing state must reject mismatches so
     /// a new track can never display the previous track's lyric/word snapshot.
     let trackKey: String?
+    /// 1.3.0 rich fields.
+    let isInstrumental: Bool
+    let instrumentalProgress: Double
+    let lineSide: LyricSide
+    let lineStartMs: Int?
+    let lineEndMs: Int?
+    /// Current-line word timings with end times resolved (real or estimated).
+    let wordTimings: [LRCWord]
+    let backgroundText: String?
+    let backgroundWords: [String]
+    let backgroundWordTimings: [LRCWord]
+    let activeBackgroundWordIndex: Int?
+    let nextLineIndex: Int?
+    let nextLineSide: LyricSide
+    let nextLineTimeMs: Int?
+    let lineDuet: Bool
+    let nextLineDuet: Bool
 }
 
 /// Extrapolates playback position between source reports (Spotify only polls
@@ -128,28 +146,73 @@ final class SyncEngine {
         trackKey: String? = nil
     ) -> LyricsPosition {
         let index = lineIndex(forPositionMs: pos, in: lines)
-        let currentLine = index.map { lines[$0].text }
-        let nextLine: String?
-        if let index {
-            nextLine = index + 1 < lines.count ? lines[index + 1].text : nil
-        } else {
-            nextLine = lines.first?.text
+        let activeEvent: LRCLine? = index.map { lines[$0] }
+        let isInstrumental = activeEvent?.kind == .instrumental
+        let currentLine: String? = {
+            guard let activeEvent, activeEvent.kind == .line else { return nil }
+            return activeEvent.text
+        }()
+
+        func nextLyricIndex(after index: Int?) -> Int? {
+            var start = (index ?? -1) + 1
+            while start < lines.count {
+                if lines[start].kind == .line { return start }
+                start += 1
+            }
+            return nil
         }
+        let nextIndex = nextLyricIndex(after: index)
+        let nextLine: String? = nextIndex.map { lines[$0].text }
+        let nextLineSide: LyricSide = nextIndex.map { lines[$0].side } ?? .left
+        let nextLineTimeMs: Int? = nextIndex.map { lines[$0].timeMs }
+        let nextLineDuet: Bool = nextIndex.map { lines[$0].duet } ?? false
 
         var lineProgress = 0.0
         var words: [String] = []
         var activeWordIndex: Int?
-        if let index {
-            let line = lines[index]
+        var wordTimings: [LRCWord] = []
+        var lineStartMs: Int?
+        var lineEndMs: Int?
+        var backgroundText: String?
+        var backgroundWords: [String] = []
+        var backgroundWordTimings: [LRCWord] = []
+        var activeBackgroundWordIndex: Int?
+        var lineSide: LyricSide = .left
+        var lineDuet = false
+
+        if let index, let line = activeEvent {
+            lineSide = line.side
+            lineDuet = line.duet
             let start = line.timeMs
             let nextStart = index + 1 < lines.count ? lines[index + 1].timeMs : nil
             let end = max(start + 1, nextStart ?? line.endMs ?? durationMs ?? (start + 5000))
+            lineStartMs = start
+            lineEndMs = end
             if end > start {
                 lineProgress = min(1, max(0, Double(pos - start) / Double(end - start)))
             }
-            let karaoke = karaoke(for: line, positionMs: pos, lineEndMs: end)
-            words = karaoke.words
-            activeWordIndex = karaoke.activeWordIndex
+            if line.kind == .line {
+                let karaoke = karaoke(for: line, positionMs: pos, lineEndMs: end)
+                words = karaoke.words
+                activeWordIndex = karaoke.activeWordIndex
+                wordTimings = timings(for: line, lineEndMs: end)
+                if let background = line.background {
+                    backgroundText = background.text
+                    let bgEnd = max(background.startMs + 1, background.endMs)
+                    let bgWords = background.words
+                    if bgWords.isEmpty {
+                        let tokens = LyricTokenizer.tokens(from: background.text)
+                        backgroundWords = tokens
+                        backgroundWordTimings = estimateTimings(
+                            tokens: tokens, startMs: background.startMs, endMs: bgEnd
+                        )
+                    } else {
+                        backgroundWords = bgWords.map(\.text)
+                        backgroundWordTimings = resolvedTimings(bgWords, lineEndMs: bgEnd)
+                    }
+                    activeBackgroundWordIndex = backgroundWordTimings.lastIndex { $0.timeMs <= pos }
+                }
+            }
         }
         let trackProgress = durationMs.flatMap { dur in
             dur > 0 ? min(1, max(0, Double(pos) / Double(dur))) : nil
@@ -160,8 +223,69 @@ final class SyncEngine {
             currentLine: currentLine, nextLine: nextLine,
             lineProgress: lineProgress, trackProgress: trackProgress,
             words: words, activeWordIndex: activeWordIndex,
-            isPlaying: isPlaying, trackKey: trackKey
+            isPlaying: isPlaying, trackKey: trackKey,
+            isInstrumental: isInstrumental,
+            instrumentalProgress: isInstrumental ? lineProgress : 0,
+            lineSide: lineSide,
+            lineStartMs: lineStartMs,
+            lineEndMs: lineEndMs,
+            wordTimings: wordTimings,
+            backgroundText: backgroundText,
+            backgroundWords: backgroundWords,
+            backgroundWordTimings: backgroundWordTimings,
+            activeBackgroundWordIndex: activeBackgroundWordIndex,
+            nextLineIndex: nextIndex,
+            nextLineSide: nextLineSide,
+            nextLineTimeMs: nextLineTimeMs,
+            lineDuet: lineDuet,
+            nextLineDuet: nextLineDuet
         )
+    }
+
+    /// Word timings for one line with end times resolved. Real timings (enhanced
+    /// LRC / LRCX / TTML) are preserved; line-only lyrics distribute the line
+    /// duration across tokens by visible character count.
+    static func timings(for line: LRCLine, lineEndMs end: Int) -> [LRCWord] {
+        if !line.words.isEmpty {
+            return resolvedTimings(line.words, lineEndMs: end)
+        }
+        let tokens = LyricTokenizer.tokens(from: line.text)
+        return estimateTimings(tokens: tokens, startMs: line.timeMs, endMs: max(line.timeMs + 1, end))
+    }
+
+    static func resolvedTimings(_ words: [LRCWord], lineEndMs end: Int) -> [LRCWord] {
+        var result: [LRCWord] = []
+        for (index, word) in words.enumerated() {
+            var wordEnd = word.endMs ?? -1
+            if wordEnd <= word.timeMs {
+                if index + 1 < words.count, words[index + 1].timeMs > word.timeMs {
+                    wordEnd = words[index + 1].timeMs
+                } else {
+                    wordEnd = max(word.timeMs + 50, end)
+                }
+            }
+            result.append(LRCWord(timeMs: word.timeMs, text: word.text, endMs: max(word.timeMs + 10, wordEnd)))
+        }
+        return result
+    }
+
+    static func estimateTimings(tokens: [String], startMs start: Int, endMs end: Int) -> [LRCWord] {
+        guard !tokens.isEmpty else { return [] }
+        let weights = tokens.map { max(1, LyricTokenizer.visibleLength($0)) }
+        let total = weights.reduce(0, +)
+        let span = Double(max(start + 1, end) - start)
+        var cumulative = 0
+        var result: [LRCWord] = []
+        for (index, token) in tokens.enumerated() {
+            let wordStart = start + Int((Double(cumulative) / Double(total) * span).rounded())
+            cumulative += weights[index]
+            let wordEnd = start + Int((Double(cumulative) / Double(total) * span).rounded())
+            result.append(LRCWord(
+                timeMs: wordStart, text: token,
+                endMs: max(wordStart + 10, index == tokens.count - 1 ? end : wordEnd)
+            ))
+        }
+        return result
     }
 
     /// Karaoke state for one line. Sources with real word timings (enhanced

@@ -17,6 +17,8 @@ enum LyricsFetchResult: Codable, Equatable {
     case synced(String)
     /// Raw TTML text — parse with TTMLParser (local imports only).
     case ttml(String)
+    /// Raw LRCX text with paired `[tt]` word timings (local imports only).
+    case lrcx(String)
     /// Un-synced lyrics — display without highlighting.
     case plain(String)
     case instrumental

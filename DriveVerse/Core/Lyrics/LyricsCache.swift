@@ -121,6 +121,7 @@ final class LocalLyricsStore {
         let ext = url.pathExtension.lowercased()
         let isTTML = ext == "ttml" || ext == "xml"
             || (trimmed.hasPrefix("<") && trimmed.lowercased().contains("<tt"))
+        let isLRCX = ext == "lrcx" || trimmed.contains("[tt]")
         let isLRC = trimmed.range(
             of: #"\[\d{1,3}:\d{2}([.:]\d{1,3})?\]"#,
             options: .regularExpression
@@ -128,10 +129,19 @@ final class LocalLyricsStore {
 
         let result: LyricsFetchResult
         if isTTML {
-            guard !TTMLParser.parse(raw).isEmpty else { throw LocalLyricsError.noLyrics }
+            guard let doc = RichLyricsParser.parseTTML(raw), !doc.events.isEmpty else {
+                throw LocalLyricsError.noLyrics
+            }
             result = .ttml(raw)
+        } else if isLRCX {
+            guard let doc = RichLyricsParser.parseLRCX(raw), !doc.events.isEmpty else {
+                throw LocalLyricsError.noLyrics
+            }
+            result = .lrcx(raw)
         } else if ext == "lrc" || isLRC {
-            guard !LRCParser.parse(raw).isEmpty else { throw LocalLyricsError.noLyrics }
+            guard let doc = RichLyricsParser.parseLRC(raw), !doc.events.isEmpty else {
+                throw LocalLyricsError.noLyrics
+            }
             result = .synced(raw)
         } else {
             result = .plain(raw)
