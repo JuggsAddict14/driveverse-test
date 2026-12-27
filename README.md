@@ -5,7 +5,8 @@
 <h1 align="center">DriveVerse</h1>
 
 <p align="center">
-  <a href="https://github.com/praveetgupta/driveverse/actions/workflows/ci.yml"><img src="https://github.com/praveetgupta/driveverse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/JuggsAddict14/driveverse-test/actions/workflows/ci.yml"><img src="https://github.com/JuggsAddict14/driveverse-test/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/JuggsAddict14/driveverse-test/releases"><img src="https://img.shields.io/github/v/release/JuggsAddict14/driveverse-test?display_name=tag" alt="Latest release"></a>
 </p>
 
 <p align="center"><strong>Live, time-synced song lyrics on your car's CarPlay screen — for whatever you're already playing in Apple Music or Spotify.</strong></p>
@@ -37,6 +38,9 @@ Oh, and if you listen to Hindi, Punjabi, Russian, Japanese, or anything else tha
 - **Reads your current song** from Apple Music (via the local MediaPlayer framework) or Spotify (via the Spotify Web API).
 - **Fetches synced (LRC) lyrics** from LRCLIB and keeps them lined up with the music as it plays.
 - **Shows the current + next line** as a Live Activity — the same tile appears on your **CarPlay** screen, **lock screen**, and **Dynamic Island** on iOS 26.
+- **Word-by-word karaoke highlight** in the full-screen lyrics, Home card, and Live Activity. Real word timings come from enhanced LRC (`<mm:ss.xx>` inline tags) and imported TTML; plain LRC lines are paced proportionally and can be switched off in Settings.
+- **Local lyrics import** — pick an `.lrc`, `.ttml`, or `.txt` file from Files from the ••• menu on the full-screen lyrics view. The import overrides LRCLIB for that track, survives restarts, and is kept separate from the cache.
+- **Timing calibration** — delay lyrics globally, plus a separate extra delay that applies only while CarPlay audio is connected (handy for wireless CarPlay lag).
 - **Romanizes non-English lyrics** into Latin letters on the device (Hindi, Cyrillic, Japanese, Korean, and more).
 - **Keeps working while you drive** through a "Drive Mode" that stops iOS from freezing the app in your pocket.
 - **A full-screen scrolling lyrics view** in the app itself, for passengers or when you're parked.
@@ -72,8 +76,8 @@ A few details worth knowing:
 ### 1. Get the code and open it
 
 ```bash
-git clone https://github.com/praveetgupta/driveverse.git
-cd driveverse
+git clone https://github.com/JuggsAddict14/driveverse-test.git
+cd driveverse-test
 ```
 
 The Xcode project is checked in, so you can open `DriveVerse.xcodeproj` directly. (If you ever change which files exist, regenerate it with `./scripts/generate.sh`, which needs `brew install xcodegen`.)
@@ -117,6 +121,17 @@ Then edit `Config/Local.xcconfig` and set:
 - **Live Activities** — turn on **More Frequent Updates** under Settings → DriveVerse → Live Activities, or the lyrics stop updating after about 30 seconds in the background.
 - **Location (While Using)** — asked the first time you turn on Drive Mode. It's how the app stays awake in the background (explained below). Say yes to the "Always" upgrade later only if you want the hands-free CarPlay automation.
 
+## GitHub Actions and releases
+
+This fork is set up to build and release through GitHub Actions on a free public-repo account:
+
+- **CI** runs the core tests and an unsigned iOS Simulator build on every pull request and on pushes to `main`.
+- **Build IPA** can be started manually for any branch, and runs automatically when a `vX.Y.Z` tag is pushed. It verifies the tag matches `Config/Version.xcconfig`, builds an unsigned `DriveVerse-<version>.ipa`, uploads it as a workflow artifact, and attaches it to the GitHub Release.
+- **Versioning** is `MAJOR.MINOR.PATCH` (feature releases like `1.3.0`, hotfix groups like `1.2.1`, `1.2.2`). `Config/Version.xcconfig` is the single source of truth for the app and widget; bump it with `./scripts/set-version.sh 1.3` or `./scripts/set-version.sh 1.2.1`.
+- **Release artifacts are unsigned.** Sign them with your own Apple ID before installing; never commit signing files or `Secrets.plist`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch model, PR checklist, release steps, and the one-time GitHub settings (Actions permissions, optional `SPOTIFY_CLIENT_ID` secret, and `main` protection).
+
 ## Using it in the car
 
 1. Connect your phone to CarPlay and play something in Apple Music or Spotify.
@@ -134,6 +149,17 @@ You don't have to open the app every time. DriveVerse includes two Shortcuts act
 The same steps are also inside the app: **Settings → Drive Mode & battery → Start automatically with CarPlay**.
 
 Now getting in the car starts DriveVerse in the background and puts up the lyrics tile on its own (it shows "♪ Waiting for music…" until you press play). Leaving the car shuts it all down so nothing keeps running in the background.
+
+### Dynamic Lyrics–style UX: karaoke words, local files, and timing
+
+These features were added as a clean-room UX update inspired by the App Store app *Dynamic-Lyrics*; no code, assets, or lyric data from that app are used.
+
+- **Word-by-word highlight** — open **Settings → Lyrics appearance**. Turn it off for line-only updates (and slightly fewer Live Activity refreshes). Enhanced LRC inline tags (for example `[00:12.34]<00:12.34>Hello <00:12.80>world`) and TTML `<span begin=…>` timings are used exactly; plain LRC words are paced by character count across the line.
+- **Import lyrics for the current track** — play the song, open its full-screen lyrics, tap **••• → Import lyrics file…**, and choose an `.lrc`, `.ttml`, or `.txt` file. The header shows an **Imported** badge. Remove it from the same menu to fall back to LRCLIB.
+- **Timing calibration** — **Settings → Sync timing** has **Lyrics delay** and **Extra CarPlay delay**. Positive values show lyrics later. The extra delay is applied only while the car audio route is connected; it does not affect phone or AirPods playback. **Reset timing** clears both.
+- **TTML scope** — the local parser handles the common `<p begin=…><span begin=…>word</span></p>` layout, plus line-timed paragraphs. Complex TTML features (styles, agents, nested timing containers, images) are ignored.
+
+The word-level fields travel in the same Live Activity `ContentState` as the current line, so they also appear on the lock screen, Dynamic Island, and the iOS 26 CarPlay tile. Update policy now treats a changed highlighted word as a reason to refresh, and the minimum update spacing is 0.5 s in word-by-word mode.
 
 ### Why Drive Mode needs to exist
 
@@ -171,11 +197,13 @@ It covers lyric parsing, title/artist matching, the sync engine, the LRCLIB clie
 - Romanization uses the standard system transliteration, which is very readable but occasionally a little literal.
 - There's no dedicated CarPlay dashboard widget yet — the Live Activity covers the driving experience. It's a possible future addition.
 - The app is dark-only by design — the whole UI is built around the Night Drive palette, so Light Mode isn't offered.
+- Not copied from Dynamic Lyrics (and not included here): a system-wide floating PiP lyric window, machine translation, Shazam/microphone recognition, Home Screen WidgetKit widgets with an App Group, and a licensed multi-provider lyric catalog. Those need extra background modes, entitlements, services, or licensing, so they were left out of this clean-room UX pass.
+- A local import is keyed to the current track's title/artist/duration signature. If a different edition of the song has a different duration, play that edition and import the file again.
 
 ## How the project is organized
 
 ```
-Config/           Shared xcconfig build settings (Base.xcconfig + your gitignored Local.xcconfig)
+Config/           Shared xcconfig build settings (Base, Version, and your gitignored Local.xcconfig)
 DriveVerse/
 ├── App/            App entry point, Drive Mode shortcuts, demo mode, and the main wiring
 ├── Core/

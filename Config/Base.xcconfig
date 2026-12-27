@@ -2,3 +2,4 @@
 // which is gitignored. See Local.example.xcconfig.
 BUNDLE_ID_PREFIX = com.praveetgupta
 #include? "Local.xcconfig"
+#include "Version.xcconfig"

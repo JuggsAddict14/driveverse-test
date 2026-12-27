@@ -15,6 +15,8 @@ struct LRCLIBResponse: Codable, Equatable {
 enum LyricsFetchResult: Codable, Equatable {
     /// Raw LRC text — parse with LRCParser.
     case synced(String)
+    /// Raw TTML text — parse with TTMLParser (local imports only).
+    case ttml(String)
     /// Un-synced lyrics — display without highlighting.
     case plain(String)
     case instrumental

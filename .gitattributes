@@ -1,0 +1,8 @@
+* text=auto
+
+# Keep scripts and CI config LF-only so they run on macOS/Linux runners
+# even when edited on Windows.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.xcconfig text eol=lf

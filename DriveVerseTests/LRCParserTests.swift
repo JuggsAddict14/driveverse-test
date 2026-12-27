@@ -97,4 +97,112 @@ import Testing
         #expect(LRCParser.parse("") == [])
         #expect(LRCParser.parse("[ar:Nobody]") == [])
     }
+
+    @Test func enhancedLRCProducesWordTimings() {
+        let lines = LRCParser.parse("[00:10.00]<00:10.00>Hello <00:10.80>world")
+        #expect(lines.count == 1)
+        #expect(lines[0].timeMs == 10_000)
+        #expect(lines[0].text == "Hello world")
+        #expect(lines[0].words == [
+            LRCWord(timeMs: 10_000, text: "Hello "),
+            LRCWord(timeMs: 10_800, text: "world"),
+        ])
+    }
+
+    @Test func plainLRCLeavesWordsEmpty() {
+        let lines = LRCParser.parse("[00:01.00]Hello world")
+        #expect(lines[0].words.isEmpty)
+    }
+
+    @Test func enhancedLRCMultiTimestampShiftsWords() {
+        let lines = LRCParser.parse("""
+        [00:10.00][00:50.00]<00:10.00>Hello <00:10.80>world
+        """)
+        #expect(lines.count == 2)
+        #expect(lines[1].timeMs == 50_000)
+        #expect(lines[1].words.map(\.timeMs) == [50_000, 50_800])
+    }
+
+    @Test func enhancedLRCHonoursOffset() {
+        let lines = LRCParser.parse("""
+        [offset:+1000]
+        [00:10.00]<00:10.00>Hello <00:10.80>world
+        """)
+        #expect(lines[0].timeMs == 9_000)
+        #expect(lines[0].words.map(\.timeMs) == [9_000, 9_800])
+    }
+}
+
+@Suite struct TTMLParserTests {
+    @Test func parsesParagraphAndWordTimings() {
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+        <p begin="00:00:10.000" end="00:00:13.000"><span begin="00:00:10.000">Hello</span> <span begin="00:00:11.000">world</span></p>
+        <p begin="13.5s" end="15s">Plain line</p>
+        </div></body></tt>
+        """
+        let lines = TTMLParser.parse(xml)
+        #expect(lines.count == 2)
+        #expect(lines[0].timeMs == 10_000)
+        #expect(lines[0].endMs == 13_000)
+        #expect(lines[0].text == "Hello world")
+        #expect(lines[0].words == [
+            LRCWord(timeMs: 10_000, text: "Hello "),
+            LRCWord(timeMs: 11_000, text: "world"),
+        ])
+        #expect(lines[1].timeMs == 13_500)
+        #expect(lines[1].endMs == 15_000)
+        #expect(lines[1].text == "Plain line")
+        #expect(lines[1].words.isEmpty)
+    }
+
+    @Test func parsesClockFormats() {
+        #expect(TTMLParser.clockMs("13.5") == 13_500)
+        #expect(TTMLParser.clockMs("13.5s") == 13_500)
+        #expect(TTMLParser.clockMs("01:02.500") == 62_500)
+        #expect(TTMLParser.clockMs("01:02:03.250") == 3_723_250)
+        #expect(TTMLParser.clockMs("") == nil)
+    }
+
+    @Test func durationIsRelativeToParagraphBegin() {
+        let lines = TTMLParser.parse("<tt><body><p begin=\"00:00:10.000\" dur=\"5s\">Held</p></body></tt>")
+        #expect(lines.count == 1)
+        #expect(lines[0].endMs == 15_000)
+    }
+
+    @Test func mixedTimedAndUntimedTextIsPreserved() {
+        let xml = """
+        <tt><body><p begin="10s" end="13s">Hello <span begin="10.5s">world</span> again</p></body></tt>
+        """
+        let lines = TTMLParser.parse(xml)
+        #expect(lines.count == 1)
+        #expect(lines[0].text == "Hello world again")
+        #expect(lines[0].words == [
+            LRCWord(timeMs: 10_000, text: "Hello "),
+            LRCWord(timeMs: 10_500, text: "world "),
+            LRCWord(timeMs: 10_500, text: "again"),
+        ])
+    }
+
+    @Test func malformedXMLReturnsNoLines() {
+        #expect(TTMLParser.parse("<tt><body><p begin=\"00:01.00\">unterminated").isEmpty)
+    }
+}
+
+@Suite struct LyricTokenizerTests {
+    @Test func splitsEnglishWordsKeepingSpaces() {
+        #expect(LyricTokenizer.tokens(from: "Hello world") == ["Hello ", "world"])
+        #expect(LyricTokenizer.tokens(from: "Hello world").joined() == "Hello world")
+    }
+
+    @Test func splitsCJKPerCharacter() {
+        #expect(LyricTokenizer.tokens(from: "你好世界") == ["你", "好", "世", "界"])
+        #expect(LyricTokenizer.tokens(from: "你好 world").joined() == "你好 world")
+    }
+
+    @Test func punctuationDoesNotGetLeadingSpace() {
+        #expect(LyricTokenizer.needsSpace(between: "o", and: ",") == false)
+        #expect(LyricTokenizer.needsSpace(between: "o", and: "w") == true)
+        #expect(LyricTokenizer.needsSpace(between: "你", and: "w") == false)
+    }
 }

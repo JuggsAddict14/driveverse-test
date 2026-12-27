@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 struct SettingsView: View {
@@ -18,6 +19,46 @@ struct SettingsView: View {
                 Text("Source")
             } footer: {
                 Text("Automatic prefers Apple Music whenever it's playing (local, exact position), otherwise Spotify. Pin a source to ignore the other.")
+            }
+
+            Section {
+                Toggle("Word-by-word highlighting", isOn: wordByWordBinding)
+                    .tint(Night.violet)
+            } header: {
+                Text("Lyrics appearance")
+            } footer: {
+                Text("Highlights each word as it's sung in the full-screen lyrics, the Home card, and the Live Activity (including CarPlay). Uses real word timings from enhanced LRC or imported TTML; plain LRC lines are paced proportionally. Word-level updates refresh the Live Activity more often.")
+            }
+
+            Section {
+                timingRow(
+                    title: "Lyrics delay",
+                    valueMs: model.lyricOffsetMs,
+                    binding: lyricDelayBinding
+                )
+                timingRow(
+                    title: "Extra CarPlay delay",
+                    valueMs: model.carPlayOffsetMs,
+                    binding: carPlayDelayBinding
+                )
+                LabeledContent("CarPlay audio") {
+                    Label(
+                        model.carPlayConnected ? "Connected" : "Not connected",
+                        systemImage: model.carPlayConnected ? "car.fill" : "car"
+                    )
+                    .foregroundStyle(model.carPlayConnected ? Color.green : Color.white.opacity(0.6))
+                    .font(.subheadline)
+                }
+                if model.lyricOffsetMs != 0 || model.carPlayOffsetMs != 0 {
+                    Button("Reset timing") {
+                        model.lyricOffsetMs = 0
+                        model.carPlayOffsetMs = 0
+                    }
+                }
+            } header: {
+                Text("Sync timing")
+            } footer: {
+                Text("Positive values show lyrics later. Use “Lyrics delay” to correct the overall timing, and “Extra CarPlay delay” for the lag of wireless CarPlay audio. The CarPlay delay is added only while the car's audio route is connected, so phone and AirPods playback stay untouched.")
             }
 
             Section {
@@ -43,7 +84,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Clear lyrics cache") {
+                Button("Clear downloaded lyrics cache") {
                     model.clearLyricsCache()
                     cacheCleared = true
                     cacheResetTask?.cancel()
@@ -60,7 +101,7 @@ struct SettingsView: View {
             } header: {
                 Text("Lyrics")
             } footer: {
-                Text("Lyrics come from LRCLIB and are cached on this device for at most 30 days.")
+                Text("Lyrics come from LRCLIB and are cached on this device for at most 30 days. Imported .lrc, .ttml and .txt files override LRCLIB for that track, are stored separately on this device, and are not removed by clearing the cache. Import or remove a file from the ••• menu on the full-screen lyrics view.")
             }
 
             Section {
@@ -102,5 +143,47 @@ struct SettingsView: View {
 
     private var pinBinding: Binding<SourcePin> {
         Binding(get: { model.sourcePin }, set: { model.sourcePin = $0 })
+    }
+
+    private var wordByWordBinding: Binding<Bool> {
+        Binding(get: { model.wordByWord }, set: { model.wordByWord = $0 })
+    }
+
+    private var lyricDelayBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.lyricOffsetMs) / 1000 },
+            set: { model.lyricOffsetMs = clampedMilliseconds($0) }
+        )
+    }
+
+    private var carPlayDelayBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.carPlayOffsetMs) / 1000 },
+            set: { model.carPlayOffsetMs = clampedMilliseconds($0) }
+        )
+    }
+
+    private func clampedMilliseconds(_ seconds: Double) -> Int {
+        min(3000, max(-3000, Int((seconds * 1000).rounded())))
+    }
+
+    private func timingRow(title: String, valueMs: Int, binding: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(secondsLabel(valueMs))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: binding, in: -3...3, step: 0.1)
+                .tint(Night.violet)
+        }
+    }
+
+    private func secondsLabel(_ ms: Int) -> String {
+        if ms == 0 { return "0.0 s" }
+        let sign = ms > 0 ? "+" : "−"
+        return sign + String(format: "%.1f s", Double(abs(ms)) / 1000)
     }
 }

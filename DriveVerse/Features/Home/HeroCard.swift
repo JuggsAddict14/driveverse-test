@@ -88,9 +88,26 @@ struct HeroCard: View {
                 .foregroundStyle(.white.opacity(0.6))
         case .synced:
             let accessibility = dynamicTypeSize.isAccessibilitySize
-            Text("♪ " + (model.position?.currentLine ?? ""))
-                .font(.title3.weight(.semibold))
-                .lineLimit(accessibility ? 3 : 2)
+            if model.wordByWord, let words = model.position?.words, !words.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("♪")
+                        .font(.title3.weight(.semibold))
+                    KaraokeText(
+                        words: words,
+                        activeWordIndex: model.position?.activeWordIndex,
+                        font: .system(.title3, design: .rounded, weight: .semibold),
+                        sungColor: .white.opacity(0.9),
+                        activeColor: .white,
+                        upcomingColor: .white.opacity(0.45)
+                    )
+                    .lineLimit(accessibility ? 3 : 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text("♪ " + (model.position?.currentLine ?? ""))
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(accessibility ? 3 : 2)
+            }
             if let next = model.position?.nextLine {
                 Text(next)
                     .foregroundStyle(.white.opacity(0.6))

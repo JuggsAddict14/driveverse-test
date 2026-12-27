@@ -17,10 +17,11 @@ import os
 @MainActor
 final class LiveActivityController {
     static let endDelay: TimeInterval = 30
-    /// Rapid line changes are coalesced (never dropped) to one update per
-    /// this interval; the newest line always lands, at worst this late.
-    /// Track changes and play/pause flips always send immediately.
-    static let minLineUpdateInterval: TimeInterval = 1.5
+    /// Word-by-word mode can change the highlighted word twice a second.
+    /// Updates closer together than this are coalesced (never dropped) and
+    /// the newest content always lands via the trailing edge. Track changes
+    /// and play/pause flips always send immediately.
+    static let minLineUpdateInterval: TimeInterval = 0.5
 
     private static let log = Logger(subsystem: "com.praveetgupta.driveverse", category: "activity")
 
@@ -52,7 +53,7 @@ final class LiveActivityController {
     }
 
     /// Single entry point, called from AppModel on every state/position change.
-    func sync(state: NowPlayingState?, position: LyricsPosition?, hasSyncedLyrics: Bool) {
+    func sync(state: NowPlayingState?, position: LyricsPosition?, hasSyncedLyrics: Bool, wordByWord: Bool) {
         guard let state else {
             if holdWhilePaused { cancelScheduledEnd() } else { scheduleEnd() }
             return
@@ -64,7 +65,7 @@ final class LiveActivityController {
             // simply retried on a later sync (heals on foreground resync).
             // The Start Drive Mode intent bypasses this via beginSession.
             if state.isPlaying, hasSyncedLyrics {
-                beginSession(state: state, position: position)
+                beginSession(state: state, position: position, wordByWord: wordByWord)
             }
             return
         }
@@ -76,16 +77,18 @@ final class LiveActivityController {
         }
 
         let key = Self.key(for: state)
+        let wordIndex = wordByWord ? position?.activeWordIndex : nil
         guard policy.shouldUpdate(
             trackKey: key,
             lineIndex: position?.lineIndex,
+            wordIndex: wordIndex,
             isPlaying: state.isPlaying
         ) else { return }
 
         let critical = key != lastSentTrackKey || state.isPlaying != lastSentIsPlaying
         lastSentTrackKey = key
         lastSentIsPlaying = state.isPlaying
-        let content = Self.content(state: state, position: position)
+        let content = Self.content(state: state, position: position, wordByWord: wordByWord)
 
         switch throttle.decide(critical: critical, now: Date()) {
         case .sendNow:
@@ -124,13 +127,14 @@ final class LiveActivityController {
     /// Mode intent — the one background context iOS grants Activity.request
     /// to. The intent path may run before any music plays; the placeholder
     /// content matters because a background app can only *update* from then on.
-    func beginSession(state: NowPlayingState?, position: LyricsPosition?) {
+    func beginSession(state: NowPlayingState?, position: LyricsPosition?, wordByWord: Bool) {
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let content = state.map { Self.content(state: $0, position: position) }
+        let content = state.map { Self.content(state: $0, position: position, wordByWord: wordByWord) }
             ?? LyricsAttributes.ContentState(
                 title: "DriveVerse", artist: "", sourceName: "",
                 currentLine: "♪ Waiting for music…", nextLine: "",
-                progress: 0, isPlaying: false
+                progress: 0, isPlaying: false,
+                words: [], activeWordIndex: nil
             )
         do {
             let requested = try Activity.request(
@@ -146,6 +150,7 @@ final class LiveActivityController {
                 policy.seed(
                     trackKey: Self.key(for: state),
                     lineIndex: position?.lineIndex,
+                    wordIndex: wordByWord ? position?.activeWordIndex : nil,
                     isPlaying: state.isPlaying
                 )
             } else {
@@ -209,7 +214,7 @@ final class LiveActivityController {
         "\(state.title)|\(state.artist)|\(state.source.rawValue)"
     }
 
-    private static func content(state: NowPlayingState, position: LyricsPosition?) -> LyricsAttributes.ContentState {
+    private static func content(state: NowPlayingState, position: LyricsPosition?, wordByWord: Bool) -> LyricsAttributes.ContentState {
         LyricsAttributes.ContentState(
             title: state.title,
             artist: state.artist,
@@ -217,7 +222,9 @@ final class LiveActivityController {
             currentLine: position?.currentLine ?? "♪ \(state.title)",
             nextLine: position?.nextLine ?? "",
             progress: position?.trackProgress ?? 0,
-            isPlaying: state.isPlaying
+            isPlaying: state.isPlaying,
+            words: wordByWord ? (position?.words ?? []) : [],
+            activeWordIndex: wordByWord ? position?.activeWordIndex : nil
         )
     }
 }
